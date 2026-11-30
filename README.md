@@ -3,7 +3,7 @@
 Derleme adımı olmayan statik site. `index.html` dosyasına çift tıklayınca da açılır; GitHub Pages'e olduğu gibi yüklenebilir.
 
 ## Sayfalar
-- `index.html` — giriş: fsaverage5 korteksinde simüle dinlenim-durumu fMRI (WebGL), kısa tanıtım, seçili yayınlar
+- `index.html` — giriş: fsaverage5 korteksinde simüle dinlenim-durumu fMRI (WebGL) + sol lateral parietal üzerinde temsili TMS bobini (20 Hz dizi → DMN cevabı; "TMS pulse" düğmesi), kısa tanıtım, seçili yayınlar
 - `about.html` — biyografi, fotoğraf, pozisyonlar, iletişim
 - `research.html` — 4 araştırma teması, araçlar, projeler, tez danışmanlıkları
 - `publications.html` — 50 makale + 1 kitap bölümü + 29 sunum; konu filtresi ve arama
