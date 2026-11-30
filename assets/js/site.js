@@ -14,7 +14,7 @@
     // An entry with an empty url is simply not shown; paste the address to switch it on.
     profiles: [
       { id: 'scholar',      group: 'academic', label: 'Google Scholar', url: 'https://scholar.google.com/citations?user=qJ6EFJEAAAAJ' },
-      { id: 'researchgate', group: 'academic', label: 'ResearchGate',   url: 'https://www.researchgate.net/profile/Halil-Aziz-Velioglu-2' },
+      { id: 'researchgate', group: 'academic', label: 'ResearchGate',   url: 'https://www.researchgate.net/profile/Halil-Aziz-Velioglu' },
       { id: 'wos',          group: 'academic', label: 'Web of Science', url: '' },
       { id: 'orcid',        group: 'academic', label: 'ORCID', long: 'ORCID 0000-0002-2306-5937', url: 'https://orcid.org/0000-0002-2306-5937' },
       { id: 'github',       group: 'academic', label: 'GitHub',         url: 'https://github.com/halilaziz' },
