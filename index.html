@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Halil Aziz Velioglu, Ph.D.</title>
+<meta name="description" content="Halil Aziz Velioglu, Ph.D. — neuroscientist and Associate Professor of Physiology at Istanbul Medipol University. Non-invasive brain stimulation (TMS) and multimodal neuroimaging of memory and cognition.">
+<meta name="author" content="Halil Aziz Velioglu">
+<meta name="theme-color" content="#05080f">
+<meta property="og:title" content="Halil Aziz Velioglu, Ph.D.">
+<meta property="og:description" content="Neuroimaging · Neuromodulation · Memory — Istanbul Medipol University">
+<meta property="og:type" content="website">
+<link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,300..600,0..100;1,9..144,300..600,0..100&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/site.css">
+<script>try{if(localStorage.getItem('hav-theme')==='light')document.documentElement.setAttribute('data-theme','light')}catch(e){}</script>
+</head>
+<body>
+
+<section class="hero" aria-label="Introduction">
+  <canvas id="brain" role="img" aria-label="Rotating 3D model of the human cortex showing simulated resting-state fMRI network activity"></canvas>
+  <div class="poster" aria-hidden="true"><img src="assets/img/brain-poster.png" alt=""></div>
+  <div id="seed-marker" class="seed-marker" aria-hidden="true"></div>
+
+  <header class="hero-nav">
+    <div class="wrap">
+      <a class="brand" href="index.html" aria-label="Home"><span class="brand-mark"></span><span class="brand-name">H. A. Velioglu</span></a>
+      <nav class="navlinks" aria-label="Main">
+        <a href="about.html">About</a>
+        <a href="research.html">Research</a>
+        <a href="publications.html">Publications</a>
+        <a href="cv.html">CV</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="hero-stack">
+    <div class="hero-content">
+      <p class="eyebrow">Neuroimaging · Neuromodulation · Memory</p>
+      <h1>Halil Aziz<br>Velioglu<span class="deg">PH.D.</span></h1>
+      <p class="role"><strong>Associate Professor of Physiology</strong><br>School of Medicine &amp; Brain and Cognition Research Center (BEYKOG), Istanbul Medipol University</p>
+      <div class="hero-links">
+        <a class="btn primary" href="research.html">Research</a>
+        <a class="btn" href="publications.html">Publications</a>
+        <a class="btn" href="cv.html">CV</a>
+      </div>
+      <div class="socials" data-profile-icons>
+        <a href="https://scholar.google.com/citations?user=qJ6EFJEAAAAJ" target="_blank" rel="noopener" aria-label="Google Scholar" title="Google Scholar"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 1 9l11 6 9-4.91V17h2V9L12 3zm-6.18 9.72v3.5L12 20l6.18-3.78v-3.5L12 16.5l-6.18-3.78z"/></svg></a>
+        <a href="https://orcid.org/0000-0002-2306-5937" target="_blank" rel="noopener" aria-label="ORCID" title="ORCID"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="12" y="15.6" text-anchor="middle" font-size="9.5" font-family="Arial, sans-serif" font-weight="700" fill="currentColor">iD</text></svg></a>
+        <a href="https://github.com/halilaziz" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57l-.01-2.04c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.81 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.21.69.82.57A12 12 0 0 0 12 .3"/></svg></a>
+        <a data-email href="about.html#contact" aria-label="E-mail" title="E-mail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6 8.5-6"/></svg></a>
+      </div>
+    </div>
+
+    <aside class="hud" aria-label="fMRI simulation">
+      <div class="hud-top"><span class="hud-dot" id="hud-dot"></span><span id="hud-net">Default mode</span><span class="hud-live">sim</span></div>
+      <div class="hud-meta" id="hud-meta">resting state · |z| &gt; 2.3</div>
+      <canvas id="hud-trace" aria-hidden="true"></canvas>
+      <div class="hud-row"><span id="hud-vol">TR 0.72 s</span><span class="hud-scale" title="simulated z">−<i></i>+</span></div>
+      <div class="chips" role="group" aria-label="Show a network">
+        <button class="chip" type="button" data-net="7" style="--c: rgb(205,62,78)" title="Default mode">DMN</button>
+        <button class="chip" type="button" data-net="6" style="--c: rgb(230,148,34)" title="Frontoparietal control">FPN</button>
+        <button class="chip" type="button" data-net="3" style="--c: rgb(40,170,60)" title="Dorsal attention">DAN</button>
+        <button class="chip" type="button" data-net="4" style="--c: rgb(196,58,250)" title="Salience / ventral attention">SAL</button>
+        <button class="chip" type="button" data-net="2" style="--c: rgb(70,130,180)" title="Somatomotor">SMN</button>
+        <button class="chip" type="button" data-net="1" style="--c: rgb(150,40,170)" title="Visual">VIS</button>
+        <button class="chip" type="button" data-net="5" style="--c: rgb(220,248,164)" title="Limbic">LIM</button>
+      </div>
+      <div class="hud-btns">
+        <button type="button" id="hud-inflate" aria-pressed="false">Inflate cortex</button>
+        <button type="button" id="hud-pause" aria-pressed="false">Pause</button>
+      </div>
+    </aside>
+
+    <p class="hero-caption">Simulated resting-state BOLD dynamics on the FreeSurfer <i>fsaverage5</i> cortex, with the 7-network parcellation of <a href="https://doi.org/10.1152/jn.00338.2011" target="_blank" rel="noopener">Yeo et al. (2011)</a>. Hover or tap the cortex to place a seed; drag to rotate.</p>
+  </div>
+  <a class="scroll-cue" href="#about">Scroll</a>
+</section>
+
+<main>
+  <section class="section" id="about">
+    <div class="wrap intro-grid">
+      <div class="reveal">
+        <p class="kicker">About</p>
+        <p class="lede">I combine <em>non-invasive brain stimulation</em> with multimodal neuroimaging to map, and modulate, the brain networks behind memory and cognition in neurodegenerative and psychiatric disorders.</p>
+        <p class="muted" style="margin-top:22px;font-size:16.5px">Associate Professor in the Department of Physiology at Istanbul Medipol University. Previously a postdoctoral fellow at the Feinstein Institutes for Medical Research in New York, and a researcher at Karolinska Institutet and SciLifeLab in Stockholm.</p>
+        <p style="margin-top:22px"><a href="about.html" class="mono" style="font-size:13px">More about me →</a></p>
+      </div>
+      <div class="stats reveal" aria-label="At a glance">
+        <div class="stat"><b data-count="articles">50</b><span>peer-reviewed articles</span></div>
+        <div class="stat"><b data-count="lead">17</b><span>as first, co-first or senior author</span></div>
+        <div class="stat"><b data-count="presentations">29</b><span>conference abstracts and talks</span></div>
+        <div class="stat"><b>3</b><span>countries: Türkiye, Sweden, USA</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="themes">
+    <div class="wrap">
+      <p class="kicker reveal">Research</p>
+      <h2 class="reveal">Four questions I keep coming back to</h2>
+      <div class="themes">
+        <a class="theme reveal" href="research.html#neuromodulation" style="--c:#ff7a3d">
+          <span class="num">01 / NEUROMODULATION</span>
+          <h3>Stimulating memory networks</h3>
+          <p>Network-targeted rTMS in Alzheimer's disease, from lateral parietal stimulation that reshapes resting-state connectivity to EEG, MRS and hippocampal-subfield markers of response.</p>
+          <span class="more">Read more →</span>
+        </a>
+        <a class="theme reveal" href="research.html#cerebellum" style="--c:#ffb14a">
+          <span class="num">02 / PSYCHOSIS</span>
+          <h3>The cerebellum in psychosis</h3>
+          <p>Cerebellar–cortical connectivity as a predictor of antipsychotic response, cerebellum–VTA microstructure in first-episode psychosis, and cerebellar TMS for cognition.</p>
+          <span class="more">Read more →</span>
+        </a>
+        <a class="theme reveal" href="research.html#hubs" style="--c:#c43afa">
+          <span class="num">03 / AGING &amp; DEMENTIA</span>
+          <h3>Deep hubs of the aging brain</h3>
+          <p>How the pulvinar, claustrum and hippocampus are wired in healthy aging, Alzheimer's and Parkinson's disease, measured with resting-state fMRI and structural MRI.</p>
+          <span class="more">Read more →</span>
+        </a>
+        <a class="theme reveal" href="research.html#dreams" style="--c:#5cc8ff">
+          <span class="num">04 / CONSCIOUSNESS</span>
+          <h3>Memory, sleep and dreams</h3>
+          <p>A long-standing interest in dream science and lucid dreaming, and in how REM-dream and waking consciousness differ in their memory and metacognitive properties.</p>
+          <span class="more">Read more →</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="selected">
+    <div class="wrap">
+      <p class="kicker reveal">Selected work</p>
+      <h2 class="reveal">Recent and representative papers</h2>
+      <ol class="pubs reveal" data-pubs="46,37,41,25,16,4"></ol>
+      <p style="margin-top:28px"><a class="mono" href="publications.html" style="font-size:13px">All <span data-count="articles">50</span> publications →</a></p>
+    </div>
+  </section>
+
+  <section class="section" id="outreach">
+    <div class="wrap">
+      <div class="outreach reveal">
+        <img class="sea-avatar" src="assets/img/seahorse-brain.jpg" alt="Deniz the seahorse, mascot of Seahorse Brain" width="320" height="320" loading="lazy">
+        <div>
+          <p class="kicker">Memory science, explained</p>
+          <h2>Seahorse Brain</h2>
+          <p class="sea-tag">Short videos on how we learn, remember and forget</p>
+          <p class="muted sea-text">The hippocampus, the brain’s memory hub, takes its name from the seahorse. Seahorse Brain is where I share memory science with everyone: each short illustrated video explains one recent, peer-reviewed study on memory, sleep and learning, or busts a popular brain myth. In English, and in Turkish as <i lang="tr">Beyindeki Denizatı</i>. Follow along if you are curious about your own memory.</p>
+          <div class="chan-row"><span class="chan-lang">English</span>
+            <div class="chans" data-seahorse="en"><a href="https://www.instagram.com/seahorse_brain/">Instagram</a> · <a href="https://www.tiktok.com/@seahorse_brain">TikTok</a> · <a href="https://www.youtube.com/@SeahorseBrain">YouTube</a> · <a href="https://x.com/SeahorseBrain">X</a></div></div>
+          <div class="chan-row"><span class="chan-lang" lang="tr">Türkçe · Beyindeki Denizatı</span>
+            <div class="chans" data-seahorse="tr"><a href="https://www.instagram.com/beyindekidenizati/">Instagram</a> · <a href="https://www.tiktok.com/@beyindekidenizati">TikTok</a> · <a href="https://www.youtube.com/@BeyindekiDenizati">YouTube</a> · <a href="https://x.com/beyindenizati">X</a></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="path">
+    <div class="wrap">
+      <p class="kicker reveal">Path</p>
+      <h2 class="reveal">Istanbul · Stockholm · New York</h2>
+      <ol class="tl reveal">
+        <li><div class="when">2026 – present</div><div class="what"><b>Associate Professor, Department of Physiology</b><span>School of Medicine &amp; BEYKOG, Istanbul Medipol University</span></div></li>
+        <li><div class="when">2023 – 2026</div><div class="what"><b>Postdoctoral Fellow</b><span>Feinstein Institutes for Medical Research, New York (Hengyi Cao lab)</span></div></li>
+        <li><div class="when">2021 – 2023</div><div class="what"><b>Assistant Professor</b><span>Istanbul Medipol University (Lutfu Hanoglu lab)</span></div></li>
+        <li><div class="when">2021 – 2022</div><div class="what"><b>Research Assistant &amp; Postdoctoral Fellow</b><span>Karolinska Institutet and SciLifeLab, Stockholm</span></div></li>
+        <li><div class="when">2014 – 2018</div><div class="what"><b>Ph.D. in Neuroscience</b><span>Istanbul Medipol University</span></div></li>
+      </ol>
+      <p style="margin-top:28px"><a class="mono" href="cv.html" style="font-size:13px">Full CV →</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <h4>Contact</h4>
+        <p><a data-email data-email-text href="about.html#contact">e-mail</a><br><a data-email="work" data-email-text href="about.html#contact">e-mail</a></p>
+        <p>Department of Physiology, School of Medicine<br>Brain and Cognition Research Center (BEYKOG)<br>Istanbul Medipol University, Istanbul, Türkiye</p>
+      </div>
+      <div>
+        <h4>Profiles</h4>
+        <div data-profile-list>
+          <p><a href="https://scholar.google.com/citations?user=qJ6EFJEAAAAJ" target="_blank" rel="noopener">Google Scholar</a></p>
+          <p><a href="https://orcid.org/0000-0002-2306-5937" target="_blank" rel="noopener">ORCID 0000-0002-2306-5937</a></p>
+          <p><a href="https://github.com/halilaziz" target="_blank" rel="noopener">GitHub</a></p>
+        </div>
+      </div>
+      <div>
+        <h4>Pages</h4>
+        <p><a href="about.html">About</a> · <a href="research.html">Research</a></p>
+        <p><a href="publications.html">Publications</a> · <a href="cv.html">CV</a></p>
+        <h4 class="foot-sub">Seahorse Brain</h4>
+        <div data-seahorse-foot>
+          <p><a href="index.html#outreach">Memory science, explained</a></p>
+        </div>
+      </div>
+    </div>
+    <div class="fine">
+      <span>© <span data-year>2026</span> Halil Aziz Velioglu</span>
+      <span>Cortex: <a href="https://surfer.nmr.mgh.harvard.edu/" target="_blank" rel="noopener">FreeSurfer</a> fsaverage5 · networks: <a href="https://doi.org/10.1152/jn.00338.2011" target="_blank" rel="noopener">Yeo et al., 2011</a> · activity is simulated</span>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/js/content-data.js"></script>
+<script src="assets/js/site.js"></script>
+<script src="assets/js/brain-data.js"></script>
+<script src="assets/js/brain.js"></script>
+</body>
+</html>

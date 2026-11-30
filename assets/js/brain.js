@@ -1,0 +1,858 @@
+/*
+ * fMRI hero: the real FreeSurfer fsaverage5 cortex with the Yeo et al. (2011)
+ * 7-network parcellation, animated with SIMULATED resting-state BOLD dynamics.
+ * Plain WebGL 1, no dependencies, works from file:// (data come from brain-data.js).
+ */
+(function () {
+  'use strict';
+
+  var D = window.BRAIN_DATA;
+  var hero = document.querySelector('.hero');
+  var canvas = document.getElementById('brain');
+  if (!hero || !canvas || !D) return;
+
+  var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var gl = null;
+  try {
+    gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: true }) ||
+         canvas.getContext('experimental-webgl', { antialias: true, alpha: true });
+  } catch (e) { gl = null; }
+  if (!gl) { hero.classList.add('no-webgl'); return; }
+  hero.classList.add('webgl');
+
+  /* ------------------------------------------------------------------ data */
+  function b64(s, T) {
+    var bin = atob(s), n = bin.length, u = new Uint8Array(n);
+    for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i);
+    return new T(u.buffer);
+  }
+  var NV = D.nV, NF = D.nF, R_MM = D.radiusMM, CEN = D.centre;
+  var idx = b64(D.idx, Uint16Array);
+  var sulcQ = b64(D.sulc, Uint8Array);
+  var lab = b64(D.lab, Uint8Array);
+
+  // FreeSurfer RAS (x right, y anterior, z superior) -> GL (x, z, -y)
+  function toGL(q) {
+    var o = new Float32Array(NV * 3), s = 1 / 32767;
+    for (var i = 0; i < NV; i++) {
+      o[3 * i] = q[3 * i] * s; o[3 * i + 1] = q[3 * i + 2] * s; o[3 * i + 2] = -q[3 * i + 1] * s;
+    }
+    return o;
+  }
+  var P = toGL(b64(D.pos, Int16Array));
+  var PI = toGL(b64(D.inf, Int16Array));
+
+  function normals(p) {
+    var n = new Float32Array(NV * 3), f, a, b, c;
+    for (f = 0; f < NF; f++) {
+      a = idx[3 * f] * 3; b = idx[3 * f + 1] * 3; c = idx[3 * f + 2] * 3;
+      var ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+      var vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      n[a] += nx; n[a + 1] += ny; n[a + 2] += nz;
+      n[b] += nx; n[b + 1] += ny; n[b + 2] += nz;
+      n[c] += nx; n[c + 1] += ny; n[c + 2] += nz;
+    }
+    var dotSum = 0;
+    for (var i = 0; i < NV; i++) {
+      var x = n[3 * i], y = n[3 * i + 1], z = n[3 * i + 2], l = Math.sqrt(x * x + y * y + z * z) || 1;
+      n[3 * i] = x / l; n[3 * i + 1] = y / l; n[3 * i + 2] = z / l;
+      dotSum += n[3 * i] * p[3 * i] + n[3 * i + 1] * p[3 * i + 1] + n[3 * i + 2] * p[3 * i + 2];
+    }
+    if (dotSum < 0) { for (var j = 0; j < n.length; j++) n[j] = -n[j]; normals.flipped = true; } // point outward
+    return n;
+  }
+  var NP = normals(P);
+  var WINDING_CW = !!normals.flipped; // FreeSurfer winding vs. GL's CCW front faces
+  var NI = normals(PI);
+
+  // vertex adjacency (CSR, duplicates are harmless for smoothing)
+  var deg = new Uint32Array(NV + 1);
+  for (var f = 0; f < NF; f++) for (var c = 0; c < 3; c++) deg[idx[3 * f + c] + 1] += 2;
+  for (var v = 0; v < NV; v++) deg[v + 1] += deg[v];
+  var nbr = new Uint32Array(deg[NV]), fill = deg.slice(0, NV);
+  for (f = 0; f < NF; f++) {
+    var A = idx[3 * f], B = idx[3 * f + 1], C = idx[3 * f + 2];
+    nbr[fill[A]++] = B; nbr[fill[A]++] = C;
+    nbr[fill[B]++] = A; nbr[fill[B]++] = C;
+    nbr[fill[C]++] = A; nbr[fill[C]++] = B;
+  }
+  function smooth(arr, iters) {
+    var tmp = new Float32Array(NV);
+    for (var it = 0; it < iters; it++) {
+      for (var i = 0; i < NV; i++) {
+        var s = 0, a0 = deg[i], a1 = deg[i + 1];
+        for (var j = a0; j < a1; j++) s += arr[nbr[j]];
+        tmp[i] = 0.5 * arr[i] + 0.5 * s / (a1 - a0);
+      }
+      arr.set(tmp);
+    }
+    return arr;
+  }
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      var t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function noiseField(seed, iters) {
+    var r = rng(seed), a = new Float32Array(NV);
+    for (var i = 0; i < NV; i++) a[i] = r();
+    smooth(a, iters);
+    var lo = Infinity, hi = -Infinity;
+    for (i = 0; i < NV; i++) { if (a[i] < lo) lo = a[i]; if (a[i] > hi) hi = a[i]; }
+    for (i = 0; i < NV; i++) a[i] = (a[i] - lo) / (hi - lo);
+    return a;
+  }
+
+  // soft network membership (labels 1..7; 0 = medial wall)
+  var M = [null];
+  for (var k = 1; k <= 7; k++) {
+    var m = new Float32Array(NV);
+    for (v = 0; v < NV; v++) m[v] = lab[v] === k ? 1 : 0;
+    M.push(smooth(m, 4));
+  }
+  var N1 = noiseField(7, 22);   // spatial amplitude heterogeneity
+  var N2 = noiseField(42, 30);  // local lag -> propagating waves
+
+  var NET = [
+    null,
+    { name: 'Visual', short: 'VIS' },
+    { name: 'Somatomotor', short: 'SMN' },
+    { name: 'Dorsal attention', short: 'DAN' },
+    { name: 'Salience / ventral attention', short: 'SAL' },
+    { name: 'Limbic', short: 'LIM' },
+    { name: 'Frontoparietal control', short: 'FPN' },
+    { name: 'Default mode', short: 'DMN' }
+  ];
+  for (k = 1; k <= 7; k++) NET[k].rgb = D.netColors[k];
+  var ANTI = { 7: [3, 4], 3: [7], 4: [7], 6: [], 2: [], 1: [], 5: [] };
+  var ORDER = [7, 6, 3, 4, 7, 2, 1, 5];
+  var DWELL = 9;
+
+  // per-network oscillators (slow, incommensurate; "BOLD-like")
+  var rp = rng(2011);
+  var UF = new Float32Array(21), UP = new Float32Array(21), UA = new Float32Array(21);
+  for (k = 0; k < 7; k++) {
+    var amps = [0.55, 0.30, 0.15];
+    for (var j = 0; j < 3; j++) {
+      UF[3 * k + j] = (0.32 + 0.55 * rp()) * (1 + 0.6 * j);
+      UP[3 * k + j] = rp() * 6.283;
+      UA[3 * k + j] = amps[j];
+    }
+  }
+  var UW = new Float32Array(7), UB = new Float32Array(7), focusW = new Float32Array(8);
+
+  /* --------------------------------------------------------------- shaders */
+  var COMMON = [
+    'attribute vec3 aPos; attribute vec3 aInf; attribute vec3 aNrm; attribute vec3 aNrmI;',
+    'attribute float aSulc; attribute float aN2; attribute float aSeed; attribute vec4 aM0; attribute vec4 aM1;',
+    'uniform mat4 uProj; uniform mat4 uView; uniform mat4 uModel;',
+    'uniform float uMorph; uniform float uT; uniform float uSeedMix;',
+    'uniform vec3 uF[7]; uniform vec3 uPh[7]; uniform vec3 uA[7]; uniform float uW[7]; uniform float uB[7];',
+    'float activity() {',
+    '  float m[7];',
+    '  m[0] = aM0.x; m[1] = aM0.y; m[2] = aM0.z; m[3] = aM0.w; m[4] = aM1.x; m[5] = aM1.y; m[6] = aM1.z;',
+    '  float tt = uT - aN2 * 5.0;',
+    '  float a = 0.0;',
+    '  for (int k = 0; k < 7; k++) {',
+    '    vec3 s = sin(uF[k] * tt + uPh[k]);',
+    '    a += m[k] * (uB[k] + uW[k] * dot(uA[k], s));',
+    '  }',
+    '  a *= 0.35 + 1.25 * aM1.w;',
+    '  return mix(a, aSeed, uSeedMix);',
+    '}',
+    'vec3 hot(float t) { return mix(mix(vec3(0.80,0.07,0.05), vec3(1.0,0.47,0.06), smoothstep(0.0,0.45,t)), vec3(1.0,0.95,0.50), smoothstep(0.45,1.0,t)); }',
+    'vec3 cold(float t) { return mix(mix(vec3(0.07,0.22,0.95), vec3(0.12,0.62,1.0), smoothstep(0.0,0.45,t)), vec3(0.62,0.94,1.0), smoothstep(0.45,1.0,t)); }'
+  ].join('\n');
+
+  var MESH_VS = 'precision highp float;\n' + COMMON + [
+    'varying float vAct; varying float vSulc; varying vec3 vN; varying vec3 vV;',
+    'void main() {',
+    '  vec3 p = mix(aPos, aInf, uMorph);',
+    '  vec3 n = normalize(mix(aNrm, aNrmI, uMorph));',
+    '  vec4 vp = uView * uModel * vec4(p, 1.0);',
+    '  vN = (uModel * vec4(n, 0.0)).xyz;',
+    '  vV = -vp.xyz;',
+    '  vSulc = aSulc;',
+    '  vAct = activity();',
+    '  gl_Position = uProj * vp;',
+    '}'
+  ].join('\n');
+
+  var MESH_FS = [
+    'precision mediump float;',
+    'varying float vAct; varying float vSulc; varying vec3 vN; varying vec3 vV;',
+    'uniform float uThr;',
+    'vec3 hot(float t) { return mix(mix(vec3(0.80,0.07,0.05), vec3(1.0,0.47,0.06), smoothstep(0.0,0.45,t)), vec3(1.0,0.95,0.50), smoothstep(0.45,1.0,t)); }',
+    'vec3 cold(float t) { return mix(mix(vec3(0.07,0.22,0.95), vec3(0.12,0.62,1.0), smoothstep(0.0,0.45,t)), vec3(0.62,0.94,1.0), smoothstep(0.45,1.0,t)); }',
+    'void main() {',
+    '  vec3 n = normalize(vN); vec3 v = normalize(vV);',
+    '  vec3 L1 = normalize(vec3(-0.45, 0.65, 0.75)); vec3 L2 = normalize(vec3(0.8, -0.1, 0.35));',
+    '  float d = max(dot(n, L1), 0.0) * 0.78 + max(dot(n, L2), 0.0) * 0.30;',
+    '  float g = mix(0.74, 0.30, vSulc);',
+    '  vec3 base = vec3(g) * vec3(0.86, 0.91, 1.04) * (0.22 + 0.88 * d);',
+    '  float fres = pow(1.0 - max(dot(n, v), 0.0), 2.6);',
+    '  base += vec3(0.22, 0.50, 0.85) * fres * 0.55;',
+    '  float s = abs(vAct);',
+    '  float o = smoothstep(uThr, uThr + 0.07, s);',
+    '  float t = clamp((s - uThr) / 0.65, 0.0, 1.0);',
+    '  vec3 oc = vAct > 0.0 ? hot(t) : cold(t);',
+    '  vec3 col = mix(base, oc * (0.62 + 0.50 * d) + oc * 0.18, o * 0.94);',
+    '  vec3 h = normalize(L1 + v);',
+    '  col += vec3(0.9, 0.95, 1.0) * pow(max(dot(n, h), 0.0), 36.0) * 0.14;',
+    '  gl_FragColor = vec4(col, 1.0);',
+    '}'
+  ].join('\n');
+
+  var PTS_VS = 'precision highp float;\n' + COMMON + [
+    'uniform float uThr; uniform float uPtScale;',
+    'varying vec3 vCol; varying float vStr;',
+    'void main() {',
+    '  vec3 p = mix(aPos, aInf, uMorph);',
+    '  vec3 n = normalize(mix(aNrm, aNrmI, uMorph));',
+    '  float a = activity();',
+    '  float s = abs(a) - uThr;',
+    '  if (s <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec3(0.0); vStr = 0.0; return; }',
+    '  float t = clamp(s / 0.65, 0.0, 1.0);',
+    '  vCol = a > 0.0 ? hot(t) : cold(t);',
+    '  vStr = clamp(s * 2.2, 0.0, 1.0);',
+    '  gl_Position = uProj * uView * uModel * vec4(p + n * 0.012, 1.0);',
+    '  gl_PointSize = (3.0 + 22.0 * t) * uPtScale;',
+    '}'
+  ].join('\n');
+
+  var PTS_FS = [
+    'precision mediump float;',
+    'varying vec3 vCol; varying float vStr;',
+    'void main() {',
+    '  vec2 q = gl_PointCoord - 0.5;',
+    '  float a = exp(-dot(q, q) * 18.0) * 0.16 * vStr;',
+    '  gl_FragColor = vec4(vCol * a, a);',
+    '}'
+  ].join('\n');
+
+  var LINE_VS = [
+    'precision highp float;',
+    'attribute vec3 aP; attribute float aU; attribute float aPhase;',
+    'uniform mat4 uProj; uniform mat4 uView; uniform mat4 uModel; uniform float uT;',
+    'varying float vU; varying float vPulse;',
+    'void main() {',
+    '  vU = aU;',
+    '  float x = fract(uT * 0.28 + aPhase) * 1.4 - 0.2;',
+    '  vPulse = exp(-pow((x - aU) * 7.0, 2.0));',
+    '  gl_Position = uProj * uView * uModel * vec4(aP, 1.0);',
+    '}'
+  ].join('\n');
+  var LINE_FS = [
+    'precision mediump float;',
+    'uniform vec3 uCol; uniform float uStrength;',
+    'varying float vU; varying float vPulse;',
+    'void main() {',
+    '  float edge = smoothstep(0.0, 0.08, vU) * smoothstep(1.0, 0.92, vU);',
+    '  float a = uStrength * edge * (0.16 + 0.84 * vPulse);',
+    '  gl_FragColor = vec4(uCol * a, a);',
+    '}'
+  ].join('\n');
+
+  function compile(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  function program(vs, fs) {
+    var p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    var info = { p: p, a: {}, u: {} }, i, n;
+    n = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES);
+    for (i = 0; i < n; i++) { var aa = gl.getActiveAttrib(p, i); info.a[aa.name] = gl.getAttribLocation(p, aa.name); }
+    n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (i = 0; i < n; i++) { var uu = gl.getActiveUniform(p, i); var nm = uu.name.replace('[0]', ''); info.u[nm] = gl.getUniformLocation(p, nm); }
+    return info;
+  }
+
+  var progMesh, progPts, progLine;
+  try {
+    progMesh = program(MESH_VS, MESH_FS);
+    progPts = program(PTS_VS, PTS_FS);
+    progLine = program(LINE_VS, LINE_FS);
+  } catch (err) {
+    if (window.console) console.error('[brain] shader error', err);
+    hero.classList.remove('webgl'); hero.classList.add('no-webgl');
+    return;
+  }
+
+  /* --------------------------------------------------------------- buffers */
+  function buf(data, usage) {
+    var b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+    return b;
+  }
+  var sulcF = new Float32Array(NV), m0 = new Float32Array(NV * 4), m1 = new Float32Array(NV * 4);
+  for (v = 0; v < NV; v++) {
+    sulcF[v] = sulcQ[v] / 255;
+    m0[4 * v] = M[1][v]; m0[4 * v + 1] = M[2][v]; m0[4 * v + 2] = M[3][v]; m0[4 * v + 3] = M[4][v];
+    m1[4 * v] = M[5][v]; m1[4 * v + 1] = M[6][v]; m1[4 * v + 2] = M[7][v]; m1[4 * v + 3] = N1[v];
+  }
+  var seedArr = new Float32Array(NV);
+  var B_ = {
+    aPos: [buf(P), 3], aInf: [buf(PI), 3], aNrm: [buf(NP), 3], aNrmI: [buf(NI), 3],
+    aSulc: [buf(sulcF), 1], aN2: [buf(N2), 1], aM0: [buf(m0), 4], aM1: [buf(m1), 4],
+    aSeed: [buf(seedArr, gl.DYNAMIC_DRAW), 1]
+  };
+  var ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+  var lineBuf = gl.createBuffer(), lineCount = 0;
+
+  function bindAttribs(info) {
+    for (var name in info.a) {
+      var loc = info.a[name], b = B_[name];
+      if (loc < 0 || !b) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, b[0]);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, b[1], gl.FLOAT, false, 0, 0);
+    }
+  }
+  function disableAttribs(info) { for (var n in info.a) if (info.a[n] >= 0) gl.disableVertexAttribArray(info.a[n]); }
+
+  /* ---------------------------------------------------------------- matrix */
+  function persp(fovy, asp, near, far) {
+    var f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    return new Float32Array([f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+  }
+  function modelMat(yaw, pitch) {
+    var cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    // M = Rx(pitch) * Ry(yaw), column-major
+    return new Float32Array([
+      cy, sp * sy, -cp * sy, 0,
+      0, cp, sp, 0,
+      sy, -sp * cy, cp * cy, 0,
+      0, 0, 0, 1
+    ]);
+  }
+
+  /* ----------------------------------------------------------------- state */
+  var S = {
+    t: 0, last: 0, running: false, visible: true, paused: reduceMotion,
+    yaw: 1.05, pitch: 0.22, vyaw: 0, vpitch: 0, auto: 0.11,
+    morph: 0, morphTarget: 0,
+    focusIdx: 0, focusT: 0, focus: ORDER[0], hold: 0,
+    seedV: -1, seedMix: 0, seedTarget: 0, seedUntil: 0, seedNet: 0,
+    dragging: false, px: 0, py: 0, downT: 0, downX: 0, downY: 0, moved: 0,
+    proj: null, view: null, model: null, w: 1, h: 1, dpr: 1, ptScale: 1, ox: 0, oy: 0
+  };
+  focusW[S.focus] = 1;
+
+  function resize() {
+    var r = canvas.getBoundingClientRect();
+    var dpr = Math.min(window.devicePixelRatio || 1, r.width < 700 ? 1.6 : 2);
+    var w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    S.w = r.width; S.h = r.height; S.dpr = dpr;
+    var wide = r.width > 900;
+    var fov = 30 * Math.PI / 180, radPx, cx, cy;
+    if (wide) { radPx = Math.min(r.height * 0.40, r.width * 0.27); cx = 0.30; cy = -0.02; }
+    else {
+      // phone/tablet: brain sits in the free band between the nav and the text stack
+      var stack = hero.querySelector('.hero-stack');
+      var top = 64, bottom = stack ? stack.offsetTop - 4 : r.height * 0.5;
+      if (bottom - top < 180) bottom = top + 180;
+      var midY = (top + bottom) / 2;
+      radPx = Math.min(r.width * 0.47, (bottom - top) * 0.5);
+      cx = 0; cy = 1 - 2 * midY / r.height;
+    }
+    var ndcR = radPx / (r.height / 2);
+    var dist = 1 / (ndcR * Math.tan(fov / 2));
+    var pr = persp(fov, r.width / r.height, Math.max(0.1, dist - 3), dist + 3);
+    pr[8] -= cx; pr[9] -= cy; // shift the brain on screen (clip.xy += c * clip.w)
+    S.proj = pr; S.ox = cx; S.oy = cy;
+    S.view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -dist, 1]);
+    S.ptScale = dpr * Math.max(0.55, Math.min(1.4, radPx / 300));
+    gl.viewport(0, 0, w, h);
+  }
+
+  function curPos(i, out) {
+    var m = S.morph, a = 1 - m;
+    out[0] = P[3 * i] * a + PI[3 * i] * m;
+    out[1] = P[3 * i + 1] * a + PI[3 * i + 1] * m;
+    out[2] = P[3 * i + 2] * a + PI[3 * i + 2] * m;
+    return out;
+  }
+
+  /* --------------------------------------------------- hubs + arc geometry */
+  function hubsFor(k, n) {
+    var cand = [];
+    for (var i = 0; i < NV; i++) if (lab[i] === k) cand.push(i);
+    if (!cand.length) return [];
+    var hubs = [cand[Math.floor(cand.length * 0.37)]], dmin = new Float32Array(cand.length).fill(1e9);
+    while (hubs.length < n) {
+      var h = hubs[hubs.length - 1], best = -1, bd = -1;
+      for (var c = 0; c < cand.length; c++) {
+        var q = cand[c];
+        var dx = P[3 * q] - P[3 * h], dy = P[3 * q + 1] - P[3 * h + 1], dz = P[3 * q + 2] - P[3 * h + 2];
+        var d = dx * dx + dy * dy + dz * dz;
+        if (d < dmin[c]) dmin[c] = d;
+        if (dmin[c] > bd) { bd = dmin[c]; best = q; }
+      }
+      hubs.push(best);
+    }
+    return hubs;
+  }
+  var HUBS = [null];
+  for (k = 1; k <= 7; k++) HUBS.push(hubsFor(k, 10));
+
+  function edgesFor(k) {
+    var h = HUBS[k], E = {}, out = [];
+    for (var i = 0; i < h.length; i++) {
+      var ds = [];
+      for (var j = 0; j < h.length; j++) if (j !== i) {
+        var a = h[i] * 3, b = h[j] * 3;
+        var dx = P[a] - P[b], dy = P[a + 1] - P[b + 1], dz = P[a + 2] - P[b + 2];
+        ds.push([dx * dx + dy * dy + dz * dz, j]);
+      }
+      ds.sort(function (x, y) { return x[0] - y[0]; });
+      for (var q = 0; q < 2; q++) {
+        var key = Math.min(i, ds[q][1]) + '-' + Math.max(i, ds[q][1]);
+        if (!E[key]) { E[key] = 1; out.push([h[i], h[ds[q][1]]]); }
+      }
+    }
+    return out;
+  }
+  var EDGES = [null];
+  for (k = 1; k <= 7; k++) EDGES.push(edgesFor(k));
+
+  var SEG = 28;
+  function buildLines() {
+    var pairs;
+    if (S.seedV >= 0 && S.seedNet > 0) {
+      pairs = HUBS[S.seedNet].map(function (hb) { return [S.seedV, hb]; });
+    } else {
+      pairs = EDGES[S.focus];
+    }
+    var data = new Float32Array(pairs.length * SEG * 2 * 5), o = 0;
+    var a = new Float32Array(3), b = new Float32Array(3), r2 = rng(pairs.length * 31 + S.focus);
+    for (var e = 0; e < pairs.length; e++) {
+      curPos(pairs[e][0], a); curPos(pairs[e][1], b);
+      var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2 + 0.12, mz = (a[2] + b[2]) / 2;
+      var len = Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+      var ml = Math.sqrt(mx * mx + my * my + mz * mz) || 1;
+      var lift = 0.22 + len * 0.5;
+      var cxp = mx + mx / ml * lift, cyp = my + my / ml * lift, czp = mz + mz / ml * lift;
+      var ph = r2();
+      for (var s = 0; s < SEG; s++) {
+        for (var w = 0; w < 2; w++) {
+          var u = (s + w) / SEG, iu = 1 - u;
+          data[o++] = iu * iu * a[0] + 2 * iu * u * cxp + u * u * b[0];
+          data[o++] = iu * iu * a[1] + 2 * iu * u * cyp + u * u * b[1];
+          data[o++] = iu * iu * a[2] + 2 * iu * u * czp + u * u * b[2];
+          data[o++] = u; data[o++] = ph;
+        }
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    lineCount = pairs.length * SEG * 2;
+  }
+
+  /* ---------------------------------------------------------------- seeding */
+  function setSeed(vtx, sticky) {
+    var now = performance.now();
+    S.seedUntil = now + (sticky ? 6000 : 1600);
+    S.seedTarget = 1;
+    if (vtx === S.seedV) return;
+    S.seedV = vtx;
+    var k = lab[vtx]; S.seedNet = k;
+    var sx = P[3 * vtx], sy = P[3 * vtx + 1], sz = P[3 * vtx + 2];
+    var sig = 10 / R_MM, inv = 1 / (2 * sig * sig);
+    var anti = k ? ANTI[k] : [];
+    for (var i = 0; i < NV; i++) {
+      var dx = P[3 * i] - sx, dy = P[3 * i + 1] - sy, dz = P[3 * i + 2] - sz;
+      var val = Math.exp(-(dx * dx + dy * dy + dz * dz) * inv) * 1.35;
+      if (k) {
+        var net = M[k][i] * (0.30 + 0.95 * N1[i]);
+        if (net > val) val = net;
+        for (var q = 0; q < anti.length; q++) val -= 0.95 * M[anti[q]][i] * (0.25 + 0.9 * N1[i]);
+      }
+      seedArr[i] = val;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, B_.aSeed[0]);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, seedArr);
+    buildLines();
+    updateHud(true);
+  }
+
+  // nearest front-facing vertex under the pointer (CSS px)
+  var tmp3 = new Float32Array(3);
+  function pick(cx, cy) {
+    var pm = S.proj, vm = S.view, mm = S.model;
+    if (!pm || !mm) return -1;
+    var best = -1, bestZ = Infinity, r2 = 24 * 24;
+    var m = S.morph;
+    for (var i = 0; i < NV; i++) {
+      if (lab[i] === 0) continue;
+      // facing test (view dir is -z, camera looks down -z; front faces have n_view.z > 0)
+      var nx = NP[3 * i] * (1 - m) + NI[3 * i] * m, ny = NP[3 * i + 1] * (1 - m) + NI[3 * i + 1] * m, nz = NP[3 * i + 2] * (1 - m) + NI[3 * i + 2] * m;
+      var nvz = mm[2] * nx + mm[6] * ny + mm[10] * nz;
+      if (nvz < 0.15) continue;
+      curPos(i, tmp3);
+      var x = mm[0] * tmp3[0] + mm[4] * tmp3[1] + mm[8] * tmp3[2];
+      var y = mm[1] * tmp3[0] + mm[5] * tmp3[1] + mm[9] * tmp3[2];
+      var z = mm[2] * tmp3[0] + mm[6] * tmp3[1] + mm[10] * tmp3[2] + vm[14];
+      var cxp = pm[0] * x + pm[8] * z, cyp = pm[5] * y + pm[9] * z, w = -z;
+      var sx = (cxp / w * 0.5 + 0.5) * S.w, sy = (1 - (cyp / w * 0.5 + 0.5)) * S.h;
+      var dx = sx - cx, dy = sy - cy, d2 = dx * dx + dy * dy;
+      if (d2 < r2 && w < bestZ) { bestZ = w; best = i; }
+    }
+    return best;
+  }
+  function project(i) {
+    var mm = S.model, pm = S.proj, vm = S.view;
+    curPos(i, tmp3);
+    var x = mm[0] * tmp3[0] + mm[4] * tmp3[1] + mm[8] * tmp3[2];
+    var y = mm[1] * tmp3[0] + mm[5] * tmp3[1] + mm[9] * tmp3[2];
+    var z = mm[2] * tmp3[0] + mm[6] * tmp3[1] + mm[10] * tmp3[2] + vm[14];
+    var w = -z;
+    var m = S.morph;
+    var nx = NP[3 * i] * (1 - m) + NI[3 * i] * m, ny = NP[3 * i + 1] * (1 - m) + NI[3 * i + 1] * m, nz = NP[3 * i + 2] * (1 - m) + NI[3 * i + 2] * m;
+    return {
+      x: ((pm[0] * x + pm[8] * z) / w * 0.5 + 0.5) * S.w,
+      y: (1 - ((pm[5] * y + pm[9] * z) / w * 0.5 + 0.5)) * S.h,
+      front: (mm[2] * nx + mm[6] * ny + mm[10] * nz) > 0.05
+    };
+  }
+
+  /* -------------------------------------------------------------- dynamics */
+  function signal(k, t) { // k = 1..7, same formula as the shader without the local lag
+    var b = 3 * (k - 1), s = 0;
+    for (var j = 0; j < 3; j++) s += UA[b + j] * Math.sin(UF[b + j] * t + UP[b + j]);
+    return UB[k - 1] + UW[k - 1] * s;
+  }
+  function updateDynamics(dt) {
+    if (!S.paused) {
+      S.focusT += dt;
+      if (S.hold > 0) S.hold -= dt;
+      else if (S.focusT > DWELL) { S.focusT = 0; S.focusIdx = (S.focusIdx + 1) % ORDER.length; setFocus(ORDER[S.focusIdx], false); }
+    }
+    var rate = Math.min(1, dt * 0.9);
+    for (var k = 1; k <= 7; k++) focusW[k] += ((k === S.focus ? 1 : 0) - focusW[k]) * rate;
+    for (k = 1; k <= 7; k++) { UW[k - 1] = 0.30 + 0.34 * focusW[k]; UB[k - 1] = 0.80 * focusW[k]; }
+    for (k = 1; k <= 7; k++) for (var q = 0; q < ANTI[k].length; q++) UB[ANTI[k][q] - 1] -= 0.40 * focusW[k];
+  }
+  function setFocus(k, user) {
+    if (k === S.focus && !user) return;
+    S.focus = k;
+    if (user) { S.hold = 14; S.focusT = 0; var p = ORDER.indexOf(k); if (p >= 0) S.focusIdx = p; }
+    if (S.seedV < 0 || S.seedMix < 0.05) buildLines();
+    updateHud(true);
+  }
+
+  /* ------------------------------------------------------------------- HUD */
+  var hud = {
+    net: document.getElementById('hud-net'), dot: document.getElementById('hud-dot'),
+    meta: document.getElementById('hud-meta'), vol: document.getElementById('hud-vol'),
+    trace: document.getElementById('hud-trace'), marker: document.getElementById('seed-marker'),
+    chips: document.querySelectorAll('[data-net]'), inflate: document.getElementById('hud-inflate'),
+    pause: document.getElementById('hud-pause')
+  };
+  function rgb(k, a) { var c = NET[k].rgb; return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (a == null ? 1 : a) + ')'; }
+  var hudShown = -1, lastHud = 0;
+  function updateHud(force) {
+    var now = performance.now();
+    if (!force && now - lastHud < 120) return;
+    lastHud = now;
+    var seeded = S.seedV >= 0 && S.seedMix > 0.5;
+    var k = seeded && S.seedNet ? S.seedNet : S.focus;
+    if (hud.net && (force || hudShown !== k * 10 + (seeded ? 1 : 0))) {
+      hudShown = k * 10 + (seeded ? 1 : 0);
+      hud.net.textContent = NET[k].name + (seeded ? ' · seed map' : '');
+      if (hud.dot) hud.dot.style.background = rgb(k);
+      for (var i = 0; i < hud.chips.length; i++) {
+        var c = hud.chips[i]; c.classList.toggle('on', +c.getAttribute('data-net') === k);
+      }
+    }
+    if (hud.meta) {
+      if (seeded) {
+        var x = Math.round(P[3 * S.seedV] * R_MM + CEN[0]), y = Math.round(-P[3 * S.seedV + 2] * R_MM + CEN[1]), z = Math.round(P[3 * S.seedV + 1] * R_MM + CEN[2]);
+        hud.meta.textContent = 'seed ' + (S.seedV < NV / 2 ? 'LH' : 'RH') + ' (' + x + ', ' + y + ', ' + z + ') mm';
+      } else {
+        hud.meta.textContent = 'resting state · |z| > 2.3';
+      }
+    }
+    if (hud.vol) hud.vol.textContent = 'TR 0.72 s · vol ' + ('000' + Math.floor(S.t / 0.72)).slice(-4);
+  }
+
+  // BOLD trace (2D canvas)
+  var tctx = hud.trace ? hud.trace.getContext('2d') : null;
+  var HIST = 160, hist = new Float32Array(HIST), histA = new Float32Array(HIST), histN = 0, histT = 0;
+  function sampleTrace(dt) {
+    histT += dt;
+    if (histT < 0.12 && histN > 0) return;
+    histT = 0;
+    var seeded = S.seedV >= 0 && S.seedMix > 0.5;
+    var k = seeded && S.seedNet ? S.seedNet : S.focus;
+    var anti = ANTI[k][0] || 0;
+    if (k !== sampleTrace.k) { // shown network changed: redraw its recent past so the trace stays continuous
+      sampleTrace.k = k;
+      for (var i = 0; i < HIST; i++) {
+        var tp = S.t - (HIST - 1 - i) * 0.12;
+        hist[i] = signal(k, tp); histA[i] = anti ? signal(anti, tp) : NaN;
+      }
+      histN = HIST;
+    }
+    hist.copyWithin(0, 1); histA.copyWithin(0, 1);
+    hist[HIST - 1] = signal(k, S.t);
+    histA[HIST - 1] = anti ? signal(anti, S.t) : NaN;
+    if (histN < HIST) histN++;
+  }
+  function drawTrace() {
+    if (!tctx) return;
+    var c = hud.trace, r = c.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+    if (!W || !H) return;
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    tctx.clearRect(0, 0, W, H);
+    var mid = H * 0.55, sc = H * 0.36;
+    tctx.strokeStyle = 'rgba(160,180,210,0.18)'; tctx.lineWidth = dpr;
+    tctx.beginPath(); tctx.moveTo(0, mid); tctx.lineTo(W, mid); tctx.stroke();
+    tctx.setLineDash([2 * dpr, 3 * dpr]);
+    tctx.beginPath(); tctx.moveTo(0, mid - 0.42 * sc); tctx.lineTo(W, mid - 0.42 * sc); tctx.stroke();
+    tctx.setLineDash([]);
+    var k = (S.seedV >= 0 && S.seedMix > 0.5 && S.seedNet) ? S.seedNet : S.focus;
+    function line(arr, col, wdt) {
+      tctx.strokeStyle = col; tctx.lineWidth = wdt * dpr; tctx.beginPath();
+      var started = false;
+      for (var i = HIST - histN; i < HIST; i++) {
+        var val = arr[i]; if (isNaN(val)) { started = false; continue; }
+        var x = i / (HIST - 1) * W, y = mid - val * sc;
+        if (!started) { tctx.moveTo(x, y); started = true; } else tctx.lineTo(x, y);
+      }
+      tctx.stroke();
+    }
+    line(histA, 'rgba(110,170,255,0.75)', 1.4);
+    var c3 = NET[k].rgb, br = [Math.min(255, c3[0] + 70), Math.min(255, c3[1] + 70), Math.min(255, c3[2] + 70)];
+    // soft fill under the main trace
+    var g = tctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, 'rgba(' + br.join(',') + ',0.28)'); g.addColorStop(1, 'rgba(' + br.join(',') + ',0)');
+    tctx.fillStyle = g; tctx.beginPath(); tctx.moveTo((HIST - histN) / (HIST - 1) * W, H);
+    for (var i2 = HIST - histN; i2 < HIST; i2++) tctx.lineTo(i2 / (HIST - 1) * W, mid - hist[i2] * sc);
+    tctx.lineTo(W, H); tctx.closePath(); tctx.fill();
+    line(hist, 'rgb(' + br.join(',') + ')', 2);
+    // playhead
+    var yEnd = mid - hist[HIST - 1] * sc;
+    tctx.fillStyle = '#fff'; tctx.beginPath(); tctx.arc(W - 3 * dpr, yEnd, 2.6 * dpr, 0, 6.283); tctx.fill();
+  }
+
+  /* --------------------------------------------------------------- drawing */
+  function setCommonUniforms(info) {
+    var u = info.u;
+    gl.uniformMatrix4fv(u.uProj, false, S.proj);
+    gl.uniformMatrix4fv(u.uView, false, S.view);
+    gl.uniformMatrix4fv(u.uModel, false, S.model);
+    if (u.uMorph) gl.uniform1f(u.uMorph, S.morph);
+    if (u.uT) gl.uniform1f(u.uT, S.t);
+    if (u.uSeedMix) gl.uniform1f(u.uSeedMix, S.seedMix);
+    if (u.uF) { gl.uniform3fv(u.uF, UF); gl.uniform3fv(u.uPh, UP); gl.uniform3fv(u.uA, UA); gl.uniform1fv(u.uW, UW); gl.uniform1fv(u.uB, UB); }
+    if (u.uThr) gl.uniform1f(u.uThr, 0.42);
+  }
+  function draw() {
+    S.model = modelMat(S.yaw, S.pitch);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(WINDING_CW ? gl.CW : gl.CCW);
+    gl.disable(gl.BLEND); gl.depthMask(true);
+
+    gl.useProgram(progMesh.p);
+    setCommonUniforms(progMesh);
+    bindAttribs(progMesh);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.drawElements(gl.TRIANGLES, NF * 3, gl.UNSIGNED_SHORT, 0);
+    disableAttribs(progMesh);
+
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+
+    gl.useProgram(progPts.p);
+    setCommonUniforms(progPts);
+    gl.uniform1f(progPts.u.uPtScale, S.ptScale);
+    bindAttribs(progPts);
+    gl.drawArrays(gl.POINTS, 0, NV);
+    disableAttribs(progPts);
+
+    if (lineCount) {
+      gl.useProgram(progLine.p);
+      var u = progLine.u;
+      gl.uniformMatrix4fv(u.uProj, false, S.proj);
+      gl.uniformMatrix4fv(u.uView, false, S.view);
+      gl.uniformMatrix4fv(u.uModel, false, S.model);
+      gl.uniform1f(u.uT, S.t);
+      var seeded = S.seedV >= 0 && S.seedMix > 0.05;
+      var k = seeded && S.seedNet ? S.seedNet : S.focus;
+      var c = NET[k].rgb;
+      if (seeded) gl.uniform3f(u.uCol, 1.0, 0.78, 0.38);
+      else gl.uniform3f(u.uCol, Math.min(1, c[0] / 255 + 0.35), Math.min(1, c[1] / 255 + 0.35), Math.min(1, c[2] / 255 + 0.35));
+      gl.uniform1f(u.uStrength, seeded ? 0.85 * S.seedMix : 0.55 * focusW[k]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+      var st = 5 * 4;
+      gl.enableVertexAttribArray(progLine.a.aP); gl.vertexAttribPointer(progLine.a.aP, 3, gl.FLOAT, false, st, 0);
+      gl.enableVertexAttribArray(progLine.a.aU); gl.vertexAttribPointer(progLine.a.aU, 1, gl.FLOAT, false, st, 12);
+      gl.enableVertexAttribArray(progLine.a.aPhase); gl.vertexAttribPointer(progLine.a.aPhase, 1, gl.FLOAT, false, st, 16);
+      gl.drawArrays(gl.LINES, 0, lineCount);
+      disableAttribs(progLine);
+    }
+    gl.depthMask(true);
+  }
+
+  function updateMarker() {
+    if (!hud.marker) return;
+    if (S.seedV < 0 || S.seedMix < 0.05) { hud.marker.style.opacity = 0; return; }
+    var p = project(S.seedV);
+    hud.marker.style.transform = 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px)';
+    hud.marker.style.opacity = p.front ? Math.min(1, S.seedMix * 1.4) : 0.25 * S.seedMix;
+  }
+
+  function tick(dt, now) {
+    if (!S.paused) {
+      S.t += dt;
+      if (!S.dragging) S.yaw += S.auto * dt;
+    }
+    if (!S.dragging) {
+      S.yaw += S.vyaw; S.pitch += S.vpitch;
+      S.vyaw *= 0.92; S.vpitch *= 0.92;
+      S.pitch += (0.22 - S.pitch) * Math.min(1, dt * 0.5);
+    }
+    // morph (pial <-> inflated)
+    if (Math.abs(S.morph - S.morphTarget) > 1e-3) {
+      S.morph += (S.morphTarget - S.morph) * Math.min(1, dt * 3.2);
+      buildLines();
+    } else S.morph = S.morphTarget;
+    // seed fade
+    if (S.seedV >= 0 && now > S.seedUntil) S.seedTarget = 0;
+    S.seedMix += (S.seedTarget - S.seedMix) * Math.min(1, dt * 4);
+    if (S.seedTarget === 0 && S.seedMix < 0.01 && S.seedV >= 0) { S.seedV = -1; S.seedMix = 0; buildLines(); }
+
+    updateDynamics(dt);
+    if (!S.paused) sampleTrace(dt);
+    draw();
+    updateMarker();
+    drawTrace();
+    updateHud(false);
+  }
+  function frame(now) {
+    if (!S.running) return;
+    var dt = S.last ? Math.min(0.05, (now - S.last) / 1000) : 0.016;
+    S.last = now;
+    tick(dt, now);
+    requestAnimationFrame(frame);
+  }
+  function start() {
+    if (S.running || !S.visible || document.hidden) return;
+    S.running = true; S.last = 0;
+    requestAnimationFrame(frame);
+  }
+  function stop() { S.running = false; }
+
+  /* --------------------------------------------------------- interaction */
+  var isFine = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+  var lastPick = 0;
+  canvas.addEventListener('pointerdown', function (e) {
+    S.downT = performance.now(); S.downX = e.clientX; S.downY = e.clientY; S.moved = 0;
+    if (e.pointerType === 'mouse') {
+      S.dragging = true; S.px = e.clientX; S.py = e.clientY;
+      try { canvas.setPointerCapture(e.pointerId); } catch (er) {}
+      hero.classList.add('grabbing');
+    }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    var r = canvas.getBoundingClientRect();
+    if (S.dragging) {
+      var dx = e.clientX - S.px, dy = e.clientY - S.py;
+      S.px = e.clientX; S.py = e.clientY; S.moved += Math.abs(dx) + Math.abs(dy);
+      S.yaw += dx * 0.006; S.pitch = Math.max(-0.9, Math.min(0.9, S.pitch + dy * 0.004));
+      S.vyaw = dx * 0.006 * 0.35; S.vpitch = dy * 0.004 * 0.35;
+      return;
+    }
+    if (e.pointerType !== 'mouse') return;
+    var now = performance.now();
+    if (now - lastPick < 60) return;
+    lastPick = now;
+    var v = pick(e.clientX - r.left, e.clientY - r.top);
+    hero.classList.toggle('over-brain', v >= 0);
+    if (v >= 0) { setSeed(v, false); if (!S.running) { draw(); updateMarker(); } }
+  });
+  function endDrag(e) {
+    var r = canvas.getBoundingClientRect();
+    var click = performance.now() - S.downT < 300 && Math.abs(e.clientX - S.downX) + Math.abs(e.clientY - S.downY) < 10;
+    if (S.dragging) { S.dragging = false; hero.classList.remove('grabbing'); }
+    if (click) {
+      var v = pick(e.clientX - r.left, e.clientY - r.top);
+      if (v >= 0) setSeed(v, true);
+    }
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', function () { S.dragging = false; hero.classList.remove('grabbing'); });
+  canvas.addEventListener('pointerleave', function () { hero.classList.remove('over-brain'); });
+
+  for (var ci = 0; ci < hud.chips.length; ci++) {
+    hud.chips[ci].addEventListener('click', function () {
+      S.seedTarget = 0; S.seedUntil = 0;
+      setFocus(+this.getAttribute('data-net'), true);
+      if (!S.running) draw();
+    });
+  }
+  if (hud.inflate) hud.inflate.addEventListener('click', function () {
+    S.morphTarget = S.morphTarget > 0.5 ? 0 : 1;
+    this.setAttribute('aria-pressed', S.morphTarget > 0.5 ? 'true' : 'false');
+    this.textContent = S.morphTarget > 0.5 ? 'Pial surface' : 'Inflate cortex';
+  });
+  if (hud.pause) {
+    var setPauseLabel = function () {
+      hud.pause.setAttribute('aria-pressed', S.paused ? 'true' : 'false');
+      hud.pause.textContent = S.paused ? 'Play' : 'Pause';
+    };
+    setPauseLabel();
+    hud.pause.addEventListener('click', function () { S.paused = !S.paused; setPauseLabel(); });
+  }
+
+  /* ------------------------------------------------------------ lifecycle */
+  resize();
+  S.model = modelMat(S.yaw, S.pitch);
+  updateDynamics(0);
+  buildLines();
+  // pre-fill the trace so it is not empty on load
+  for (var pre = 0; pre < HIST; pre++) { S.t += 0.12; updateDynamics(0); sampleTrace(0.2); }
+  updateHud(true);
+  draw();
+  drawTrace();
+
+  window.addEventListener('resize', function () { resize(); if (!S.running) draw(); });
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver(function (en) {
+      S.visible = en[0].isIntersecting;
+      if (S.visible) start(); else stop();
+    }, { threshold: 0.02 }).observe(hero);
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) stop(); else start(); });
+  canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); stop(); hero.classList.remove('webgl'); hero.classList.add('no-webgl'); });
+  start();
+  hero.classList.add('ready');
+
+  // tiny debug hook for automated checks
+  window.__brain = { state: S, draw: draw, tick: function (dt, n) { for (var i = 0; i < (n || 1); i++) tick(dt, performance.now()); }, pick: pick, setSeed: setSeed, setFocus: setFocus,
+    readCenter: function () {
+      draw();
+      var px = new Uint8Array(4 * 9), out = [];
+      var cx = Math.round(canvas.width * (0.5 + S.ox / 2)), cy = Math.round(canvas.height * (0.5 + S.oy / 2));
+      gl.readPixels(cx - 1, cy - 1, 3, 3, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (var i = 0; i < 9; i++) out.push([px[4 * i], px[4 * i + 1], px[4 * i + 2], px[4 * i + 3]]);
+      return out;
+    } };
+})();
