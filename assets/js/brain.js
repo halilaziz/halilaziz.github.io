@@ -351,6 +351,22 @@
   };
   focusW[S.focus] = 1;
 
+  // right edge (px from the canvas' left) of the hero text that the brain must not cover
+  function textRight(r) {
+    var hc = hero.querySelector('.hero-content');
+    if (!hc || !document.createRange) return 0;
+    var max = 0, rg = document.createRange();
+    Array.prototype.forEach.call(hc.querySelectorAll('.eyebrow, h1, .role'), function (el) {
+      rg.selectNodeContents(el);
+      var b = rg.getBoundingClientRect();
+      if (b.width) max = Math.max(max, b.right);
+    });
+    Array.prototype.forEach.call(hc.querySelectorAll('.hero-links a, .socials a'), function (el) {
+      max = Math.max(max, el.getBoundingClientRect().right);
+    });
+    return max ? max - r.left : 0;
+  }
+
   function resize() {
     var r = canvas.getBoundingClientRect();
     var dpr = Math.min(window.devicePixelRatio || 1, r.width < 700 ? 1.6 : 2);
@@ -359,8 +375,19 @@
     S.w = r.width; S.h = r.height; S.dpr = dpr;
     var wide = r.width > 900;
     var fov = 30 * Math.PI / 180, radPx, cx, cy;
-    if (wide) { radPx = Math.min(r.height * 0.40, r.width * 0.27); cx = 0.30; cy = -0.02; }
-    else {
+    if (wide) {
+      // desktop: brain right of centre, and always clear of the name/role text, even while it turns
+      radPx = Math.min(r.height * 0.40, r.width * 0.27);
+      var K = 1.06, GAP = 32, cxPx = r.width * 0.665, tr = textRight(r);
+      if (tr) {
+        cxPx = Math.max(cxPx, tr + GAP + K * radPx);
+        if (cxPx + 0.9 * K * radPx > r.width - 12) {           // not enough room: shrink the brain a little
+          radPx = Math.max(r.height * 0.27, (r.width - 12 - tr - GAP) / (1.9 * K));
+          cxPx = tr + GAP + K * radPx;
+        }
+      }
+      cx = 2 * cxPx / r.width - 1; cy = -0.02;
+    } else {
       // phone/tablet: brain sits in the free band between the nav and the text stack
       var stack = hero.querySelector('.hero-stack');
       var top = 64, bottom = stack ? stack.offsetTop - 4 : r.height * 0.5;
@@ -834,6 +861,8 @@
   drawTrace();
 
   window.addEventListener('resize', function () { resize(); if (!S.running) draw(); });
+  // web fonts change the text width: place the brain again once they have loaded
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { resize(); if (!S.running) draw(); });
   if ('IntersectionObserver' in window) {
     new IntersectionObserver(function (en) {
       S.visible = en[0].isIntersecting;
