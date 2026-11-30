@@ -130,7 +130,7 @@ a:hover { color: var(--accent); text-decoration-color: currentColor; }
   font-size: clamp(46px, min(7.4vw, 12vh), 104px); line-height: 0.94; letter-spacing: -0.02em; margin: 0;
   text-shadow: 0 2px 30px rgba(0, 0, 0, 0.6);
 }
-.hero h1 .deg { font-family: var(--mono); font-size: 0.16em; letter-spacing: 0.08em; color: var(--h-muted); vertical-align: 0.4em; margin-left: 0.35em; font-weight: 400; }
+.hero h1 .deg { font-family: var(--mono); font-size: 0.24em; letter-spacing: 0.08em; color: #d6deeb; vertical-align: 0.3em; margin-left: 0.3em; font-weight: 500; text-shadow: none; }
 .hero .role { margin: 22px 0 0; font-size: 17px; line-height: 1.55; color: #c9d3e3; max-width: 30em; }
 .hero .role strong { color: #fff; font-weight: 500; }
 .hero-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 30px; }
