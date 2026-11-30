@@ -18,7 +18,7 @@ Derleme adımı olmayan statik site. `index.html` dosyasına çift tıklayınca 
 - **E-posta ve profil bağlantıları**: `assets/js/site.js` başındaki `SITE` ayarları. Profiller (Scholar, ResearchGate, Web of Science, ORCID, GitHub, LinkedIn, X, Instagram) `SITE.profiles` listesinde; adresi boş olan görünmez, adresi yapıştırınca giriş ikonlarında, About kartında ve alt bilgide kendiliğinden çıkar.
 
 ## Yayın (GitHub Pages)
-Repo hazır ama **gizli**, site henüz yayında değil (2026-11-30, Halil yayını durdurdu): https://github.com/halilaziz/halilaziz.github.io. Yayına almak için repoyu public yapıp Settings → Pages → Branch `main` / root seçmek yeterli; adres https://halilaziz.github.io olur.
+Site yayında: https://halilaziz.github.io (repo: https://github.com/halilaziz/halilaziz.github.io, 2026-11-30).
 
 Değişiklik yapmak için bu klasörde dosyayı düzeltip şunu çalıştırın; site ~1 dakikada güncellenir:
 ```
