@@ -351,20 +351,62 @@
   };
   focusW[S.focus] = 1;
 
-  // right edge (px from the canvas' left) of the hero text that the brain must not cover
-  function textRight(r) {
+  // Boxes the brain must stay clear of (px, relative to the canvas), each grown by a margin:
+  // every line of the name/role text, the buttons and icons, the HUD panel and the caption.
+  function obstacles(r) {
+    var out = [];
+    if (!document.createRange) return out;
+    var rg = document.createRange();
+    function add(b, m) {
+      if (b && b.width > 0 && b.height > 0)
+        out.push({ l: b.left - r.left - m, t: b.top - r.top - m, r: b.right - r.left + m, b: b.bottom - r.top + m });
+    }
     var hc = hero.querySelector('.hero-content');
-    if (!hc || !document.createRange) return 0;
-    var max = 0, rg = document.createRange();
-    Array.prototype.forEach.call(hc.querySelectorAll('.eyebrow, h1, .role'), function (el) {
-      rg.selectNodeContents(el);
-      var b = rg.getBoundingClientRect();
-      if (b.width) max = Math.max(max, b.right);
-    });
-    Array.prototype.forEach.call(hc.querySelectorAll('.hero-links a, .socials a'), function (el) {
-      max = Math.max(max, el.getBoundingClientRect().right);
-    });
-    return max ? max - r.left : 0;
+    if (hc) {
+      Array.prototype.forEach.call(hc.querySelectorAll('.eyebrow, h1, .role'), function (el) {
+        rg.selectNodeContents(el);
+        Array.prototype.forEach.call(rg.getClientRects(), function (b) { add(b, 24); });
+      });
+      Array.prototype.forEach.call(hc.querySelectorAll('.hero-links a, .socials a'), function (el) { add(el.getBoundingClientRect(), 22); });
+    }
+    var hud = hero.querySelector('.hud');
+    if (hud) add(hud.getBoundingClientRect(), 16);
+    var cap = hero.querySelector('.hero-caption');
+    if (cap) { rg.selectNodeContents(cap); add(rg.getBoundingClientRect(), 16); }
+    return out;
+  }
+
+  // The turning brain (pial or inflated, any yaw) fills an ellipse around its centre, measured on
+  // screen in units of radPx: ±1.09 across, 0.75 above and 0.87 below the centre. Small safety added.
+  var EX = 1.11, EUP = 0.78, EDN = 0.90;
+  function fits(cx, cy, rad, obs, W, H) {
+    var ax = EX * rad, ay = (EUP + EDN) / 2 * rad, ey = cy + (EDN - EUP) / 2 * rad, k = ax / ay;
+    if (cy - EUP * rad < 72 || cy + EDN * rad > H - 8 || cx + 0.96 * ax > W - 6 || cx - ax < 0) return false;
+    for (var i = 0; i < obs.length; i++) {
+      var o = obs[i];
+      var dx = Math.max(o.l - cx, 0, cx - o.r), dy = Math.max(o.t - ey, 0, ey - o.b) * k;
+      if (dx * dx + dy * dy < ax * ax) return false;
+    }
+    return true;
+  }
+  // Largest brain (down to 60 %) that fits, placed as close as possible to its preferred spot
+  // (right of centre, a little above the middle).
+  function placeWide(r) {
+    var W = r.width, H = r.height, obs = obstacles(r);
+    var rmax = Math.min(H * 0.40, W * 0.27), px = W * 0.64, py = H * 0.45;
+    for (var s = 1; s >= 0.6; s -= 0.02) {
+      var rad = rmax * s, best = null, bd = Infinity;
+      for (var gx = 0; gx <= 64; gx++) {
+        var cx = W * (0.3 + 0.7 * gx / 64);
+        for (var gy = 0; gy <= 40; gy++) {
+          var cy = H * (0.12 + 0.76 * gy / 40);
+          var d = (cx - px) * (cx - px) + 1.6 * (cy - py) * (cy - py);
+          if (d < bd && fits(cx, cy, rad, obs, W, H)) { bd = d; best = [cx, cy]; }
+        }
+      }
+      if (best) return { rad: rad, x: best[0], y: best[1] };
+    }
+    return { rad: rmax * 0.6, x: px, y: py };   // nothing fits (very small window): best effort
   }
 
   function resize() {
@@ -376,17 +418,9 @@
     var wide = r.width > 900;
     var fov = 30 * Math.PI / 180, radPx, cx, cy;
     if (wide) {
-      // desktop: brain right of centre, and always clear of the name/role text, even while it turns
-      radPx = Math.min(r.height * 0.40, r.width * 0.27);
-      var K = 1.06, GAP = 32, cxPx = r.width * 0.665, tr = textRight(r);
-      if (tr) {
-        cxPx = Math.max(cxPx, tr + GAP + K * radPx);
-        if (cxPx + 0.9 * K * radPx > r.width - 12) {           // not enough room: shrink the brain a little
-          radPx = Math.max(r.height * 0.27, (r.width - 12 - tr - GAP) / (1.9 * K));
-          cxPx = tr + GAP + K * radPx;
-        }
-      }
-      cx = 2 * cxPx / r.width - 1; cy = -0.02;
+      // desktop: brain right of centre, clear of the text, the HUD panel and the caption while it turns
+      var pl = placeWide(r);
+      radPx = pl.rad; cx = 2 * pl.x / r.width - 1; cy = 1 - 2 * pl.y / r.height;
     } else {
       // phone/tablet: brain sits in the free band between the nav and the text stack
       var stack = hero.querySelector('.hero-stack');

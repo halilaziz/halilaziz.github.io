@@ -204,7 +204,7 @@ a:hover { color: var(--accent); text-decoration-color: currentColor; }
   .hero-stack { position: absolute; inset: 0; }
   .hero-content { position: absolute; left: max(var(--gut), 6vw); top: 50%; transform: translateY(-52%); max-width: 600px; }
   .hud { position: absolute; right: max(var(--gut), 3vw); bottom: 64px; }
-  .hero-caption { position: absolute; left: max(var(--gut), 6vw); bottom: 22px; max-width: 520px; }
+  .hero-caption { position: absolute; left: max(var(--gut), 6vw); bottom: 22px; max-width: min(520px, calc(44vw - 70px)); }
 }
 /* phone / tablet hero layout: brain on top, text below */
 @media (max-width: 900px) {
