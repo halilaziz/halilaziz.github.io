@@ -133,8 +133,8 @@
       var ex = P[3 * i] - tx, ey = P[3 * i + 1] - ty, ez = P[3 * i + 2] - tz;
       if (ex * ex + ey * ey + ez * ez < lim && sulcQ[i] < sulcQ[best]) best = i;
     }
-    // geodesic distance along the cortex from the target (Dijkstra on the mesh graph, pial edge lengths)
-    var dist = new Float32Array(NV).fill(1000), done = new Uint8Array(NV), hv = [], hk = [];
+    // geodesic distance along the cortex from the stimulated vertex (Dijkstra on the mesh graph, pial edges)
+    var dist = new Float32Array(NV), done = new Uint8Array(NV), hv = [], hk = [];
     function sw(a, b) { var t = hv[a]; hv[a] = hv[b]; hv[b] = t; t = hk[a]; hk[a] = hk[b]; hk[b] = t; }
     function push(v, d) {
       hv.push(v); hk.push(d);
@@ -153,22 +153,25 @@
       }
       return v;
     }
-    dist[best] = 0; push(best, 0);
-    while (hv.length) {
-      var v = pop();
-      if (done[v]) continue; done[v] = 1;
-      for (var j = deg[v]; j < deg[v + 1]; j++) {
-        var w = nbr[j]; if (done[w]) continue;
-        var ax = P[3 * w] - P[3 * v], ay = P[3 * w + 1] - P[3 * v + 1], az = P[3 * w + 2] - P[3 * v + 2];
-        var nd = dist[v] + Math.sqrt(ax * ax + ay * ay + az * az);
-        if (nd < dist[w]) { dist[w] = nd; push(w, nd); }
+    function geodesic(src) {
+      dist.fill(1000); done.fill(0); hv.length = 0; hk.length = 0;
+      dist[src] = 0; push(src, 0);
+      while (hv.length) {
+        var v = pop();
+        if (done[v]) continue; done[v] = 1;
+        for (var j = deg[v]; j < deg[v + 1]; j++) {
+          var w = nbr[j]; if (done[w]) continue;
+          var ax = P[3 * w] - P[3 * v], ay = P[3 * w + 1] - P[3 * v + 1], az = P[3 * w + 2] - P[3 * v + 2];
+          var nd = dist[v] + Math.sqrt(ax * ax + ay * ay + az * az);
+          if (nd < dist[w]) { dist[w] = nd; push(w, nd); }
+        }
       }
     }
-    // coil pose: the "scalp normal" is the radial direction through the target; the coil plane sits
-    // just above the outermost cortex along that line (pial and inflated, mixed with the morph)
-    function pose(Q) {
-      var px = Q[3 * best], py = Q[3 * best + 1], pz = Q[3 * best + 2], l = Math.sqrt(px * px + py * py + pz * pz);
-      var ux = px / l, uy = py / l, uz = pz / l, smax = l, r2 = Math.pow(24 / R_MM, 2);
+    // coil pose over a vertex: the "scalp normal" is the radial direction through it; the coil plane sits
+    // just above the outermost cortex along that line (computed for the pial and the inflated surface)
+    function pose(Q, v) {
+      var px = Q[3 * v], py = Q[3 * v + 1], pz = Q[3 * v + 2], l = Math.sqrt(px * px + py * py + pz * pz);
+      var ux = px / l, uy = py / l, uz = pz / l, smax = l, r2 = Math.pow(22 / R_MM, 2);
       for (var i = 0; i < NV; i++) {
         var s = Q[3 * i] * ux + Q[3 * i + 1] * uy + Q[3 * i + 2] * uz;
         if (s <= smax) continue;
@@ -177,10 +180,11 @@
       }
       return { u: [ux, uy, uz], h: smax };
     }
-    return {
-      v: best, dist: dist, pial: pose(P), inf: pose(PI),
-      mni: [Math.round(P[3 * best] * R_MM + CEN[0]), Math.round(-P[3 * best + 2] * R_MM + CEN[1]), Math.round(P[3 * best + 1] * R_MM + CEN[2])]
-    };
+    var cache = {};
+    function poseFor(v) { return cache[v] || (cache[v] = { pial: pose(P, v), inf: pose(PI, v) }); }
+    function mniOf(v) { return [Math.round(P[3 * v] * R_MM + CEN[0]), Math.round(-P[3 * v + 2] * R_MM + CEN[1]), Math.round(P[3 * v + 1] * R_MM + CEN[2])]; }
+    geodesic(best);
+    return { home: best, v: best, distFrom: best, dist: dist, geodesic: geodesic, poseFor: poseFor, mniOf: mniOf };
   })();
 
   var NET = [
@@ -346,16 +350,42 @@
     'uniform float uGlow; uniform float uAlpha;',
     'void main() {',
     '  vec3 n = normalize(vN); vec3 v = normalize(vV);',
-    '  if (dot(n, v) < 0.0) n = -n;',
     '  vec3 L1 = normalize(vec3(-0.45, 0.65, 0.75));',
-    '  float d = max(dot(n, L1), 0.0);',
-    '  float fres = pow(1.0 - max(dot(n, v), 0.0), 2.0);',
-    '  float spec = pow(max(dot(n, normalize(L1 + v)), 0.0), 40.0);',
-    '  float wire = 1.0 - step(0.5, vK);',
-    '  vec3 base = mix(vec3(0.15, 0.17, 0.21), vec3(0.86, 0.55, 0.26), wire);',
-    '  vec3 col = base * (0.28 + 0.85 * d) + vec3(0.55, 0.75, 1.0) * fres * 0.35 + vec3(1.0) * spec * 0.35;',
-    '  col += vec3(1.0, 0.52, 0.16) * uGlow * wire * 0.85;',
-    '  gl_FragColor = vec4(col * uAlpha, uAlpha);',
+    '  float d = abs(dot(n, L1));',
+    '  float fres = pow(1.0 - abs(dot(n, v)), 2.0);',
+    '  float spec = pow(max(dot(n, normalize(L1 + v)), 0.0), 48.0);',
+    '  float shell = 1.0 - step(0.5, vK), rim = step(0.5, vK) * (1.0 - step(1.5, vK)), grip = step(1.5, vK);',
+    '  vec3 base = vec3(0.90, 0.92, 0.95) * shell + vec3(0.60, 0.63, 0.69) * rim + vec3(0.16, 0.17, 0.20) * grip;',
+    '  vec3 col = base * (0.45 + 0.60 * d) + vec3(0.75, 0.85, 1.0) * fres * 0.35 + vec3(1.0) * spec * 0.5;',
+    '  col += vec3(1.0, 0.62, 0.30) * uGlow * shell * 0.45;',
+    '  float a = uAlpha * min(1.0, 0.26 * shell + 0.60 * rim + 0.85 * grip + 0.25 * fres + 0.18 * uGlow * shell);',
+    '  gl_FragColor = vec4(col * a, a);',
+    '}'
+  ].join('\n');
+
+  // magnetic field "particles": glowing sprites along the field loops, brightness travelling with time
+  var FIELD_VS = [
+    'precision highp float;',
+    'attribute vec3 aP; attribute float aU; attribute float aPhase;',
+    'uniform mat4 uProj; uniform mat4 uView; uniform mat4 uModel; uniform float uT; uniform float uSize;',
+    'varying float vA;',
+    'void main() {',
+    '  float x = fract(uT * 0.45 + aPhase);',
+    '  float d1 = abs(x - aU), d2 = abs(fract(x + 0.5) - aU);',
+    '  d1 = min(d1, 1.0 - d1); d2 = min(d2, 1.0 - d2);',
+    '  vA = exp(-d1 * d1 * 160.0) + exp(-d2 * d2 * 160.0) + 0.12;',
+    '  gl_Position = uProj * uView * uModel * vec4(aP, 1.0);',
+    '  gl_PointSize = uSize * (0.55 + 0.9 * min(vA, 1.0));',
+    '}'
+  ].join('\n');
+  var FIELD_FS = [
+    'precision mediump float;',
+    'uniform vec3 uCol; uniform float uStrength;',
+    'varying float vA;',
+    'void main() {',
+    '  vec2 q = gl_PointCoord - 0.5;',
+    '  float a = exp(-dot(q, q) * 14.0) * vA * uStrength;',
+    '  gl_FragColor = vec4(uCol * a, a);',
     '}'
   ].join('\n');
 
@@ -379,12 +409,13 @@
     return info;
   }
 
-  var progMesh, progPts, progLine, progCoil;
+  var progMesh, progPts, progLine, progCoil, progField;
   try {
     progMesh = program(MESH_VS, MESH_FS);
     progPts = program(PTS_VS, PTS_FS);
     progLine = program(LINE_VS, LINE_FS);
     progCoil = program(COIL_VS, COIL_FS);
+    progField = program(FIELD_VS, FIELD_FS);
   } catch (err) {
     if (window.console) console.error('[brain] shader error', err);
     hero.classList.remove('webgl'); hero.classList.add('no-webgl');
@@ -416,49 +447,45 @@
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
   var lineBuf = gl.createBuffer(), lineCount = 0;
 
-  // figure-8 coil in its own frame (x = wing axis, y = handle, z = away from the head), brain units
+  // figure-8 coil housing in its own frame (x = wing axis, y = handle, z = away from the head), brain units
   var COIL = (function () {
     var mm = 1 / R_MM, pos = [], nrm = [], kind = [], ind = [];
-    function torus(cx, rr, rt, k) {
-      var S1 = 72, S2 = 8, base = pos.length / 3, i, j;
-      for (i = 0; i <= S1; i++) {
-        var a = i / S1 * 6.2832, ca = Math.cos(a), sa = Math.sin(a);
-        for (j = 0; j <= S2; j++) {
-          var b = j / S2 * 6.2832, cb = Math.cos(b), sb = Math.sin(b);
-          pos.push(cx + (rr + rt * cb) * ca, (rr + rt * cb) * sa, rt * sb);
-          nrm.push(ca * cb, sa * cb, sb); kind.push(k);
-        }
-      }
-      for (i = 0; i < S1; i++) for (j = 0; j < S2; j++) {
-        var p0 = base + i * (S2 + 1) + j, p1 = p0 + S2 + 1;
-        ind.push(p0, p1, p0 + 1, p1, p1 + 1, p0 + 1);
-      }
+    function vtx(x, y, z, nx, ny, nz, k) { pos.push(x, y, z); nrm.push(nx, ny, nz); kind.push(k); return pos.length / 3 - 1; }
+    var R = 17 * mm, c = 0.9 * R, T = 7 * mm, N = 128, ox = [], oy = [], i, j;
+    // outline of two overlapping discs, star-shaped from the junction centre
+    for (i = 0; i < N; i++) {
+      var ph = i / N * 6.2832, cs = Math.cos(ph), sn = Math.sin(ph), r = 0;
+      [-c, c].forEach(function (cx) { var t = cx * cs + Math.sqrt(Math.max(0, R * R - cx * cx * sn * sn)); if (t > r) r = t; });
+      ox.push(r * cs); oy.push(r * sn);
     }
-    function tube(a, b, r, k) {
-      var S = 20, base = pos.length / 3, i;
-      var dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    var ct = vtx(0, 0, T, 0, 0, 1, 0), cb = vtx(0, 0, 0, 0, 0, -1, 0), top = [], bot = [], st = [], sb = [];
+    for (i = 0; i < N; i++) { top.push(vtx(ox[i], oy[i], T, 0, 0, 1, 0)); bot.push(vtx(ox[i], oy[i], 0, 0, 0, -1, 0)); }
+    for (i = 0; i < N; i++) { j = (i + 1) % N; ind.push(ct, top[i], top[j], cb, bot[j], bot[i]); }
+    for (i = 0; i < N; i++) {                                   // side wall, in-plane outward normals
+      var a = (i + N - 1) % N, b = (i + 1) % N, tx = ox[b] - ox[a], ty = oy[b] - oy[a], l = Math.sqrt(tx * tx + ty * ty);
+      st.push(vtx(ox[i], oy[i], T, ty / l, -tx / l, 0, 1)); sb.push(vtx(ox[i], oy[i], 0, ty / l, -tx / l, 0, 1));
+    }
+    for (i = 0; i < N; i++) { j = (i + 1) % N; ind.push(sb[i], sb[j], st[i], sb[j], st[j], st[i]); }
+    // handle: capped tube leaving the junction, slightly raised
+    (function tube(A, B, rad, k) {
+      var S = 20, base = pos.length / 3;
+      var dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2], L = Math.sqrt(dx * dx + dy * dy + dz * dz);
       var ax = dx / L, ay = dy / L, az = dz / L;
-      var qx = ay * 0 - az * 0, qy = az * 1 - ax * 0, qz = ax * 0 - ay * 1, ql = Math.sqrt(qx * qx + qy * qy + qz * qz);
-      qx /= ql; qy /= ql; qz /= ql;
+      var qx = 0, qy = az, qz = -ay, ql = Math.sqrt(qx * qx + qy * qy + qz * qz); qx /= ql; qy /= ql; qz /= ql;
       var px = qy * az - qz * ay, py = qz * ax - qx * az, pz = qx * ay - qy * ax;
-      for (i = 0; i <= S; i++) {
-        var t = i / S * 6.2832, c = Math.cos(t), s = Math.sin(t);
-        var nx = px * c + qx * s, ny = py * c + qy * s, nz = pz * c + qz * s;
-        pos.push(a[0] + nx * r, a[1] + ny * r, a[2] + nz * r); nrm.push(nx, ny, nz); kind.push(k);
-        pos.push(b[0] + nx * r, b[1] + ny * r, b[2] + nz * r); nrm.push(nx, ny, nz); kind.push(k);
+      for (var t = 0; t <= S; t++) {
+        var an = t / S * 6.2832, co = Math.cos(an), si = Math.sin(an);
+        var nx = px * co + qx * si, ny = py * co + qy * si, nz = pz * co + qz * si;
+        vtx(A[0] + nx * rad, A[1] + ny * rad, A[2] + nz * rad, nx, ny, nz, k);
+        vtx(B[0] + nx * rad, B[1] + ny * rad, B[2] + nz * rad, nx, ny, nz, k);
       }
-      for (i = 0; i < S; i++) { var o = base + 2 * i; ind.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
-      var cb = pos.length / 3; pos.push(b[0], b[1], b[2]); nrm.push(ax, ay, az); kind.push(k);
-      for (i = 0; i < S; i++) ind.push(cb, base + 2 * i + 1, base + 2 * i + 3);
-    }
-    var Ro = 19 * mm, rt = 1.0 * mm;
-    [-1, 1].forEach(function (sd) {
-      [0.55, 0.78, 1.0].forEach(function (f) { torus(sd * Ro, Ro * f, rt * (f === 1 ? 1.35 : 1), 0); });
-    });
-    tube([0, 2 * mm, 1.5 * mm], [0, 30 * mm, 8 * mm], 2.6 * mm, 1);
+      for (t = 0; t < S; t++) { var o = base + 2 * t; ind.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
+      var cap = vtx(B[0], B[1], B[2], ax, ay, az, k);
+      for (t = 0; t < S; t++) ind.push(cap, base + 2 * t + 1, base + 2 * t + 3);
+    })([0, 0.3 * R, 0.5 * T], [0, 0.3 * R + 30 * mm, 0.5 * T + 7 * mm], 3.2 * mm, 2);
     return {
       p: buf(new Float32Array(pos)), n: buf(new Float32Array(nrm)), k: buf(new Float32Array(kind)),
-      i: (function () { var b = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ind), gl.STATIC_DRAW); return b; })(),
+      i: (function () { var bf = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ind), gl.STATIC_DRAW); return bf; })(),
       count: ind.length
     };
   })();
@@ -500,7 +527,8 @@
     dragging: false, px: 0, py: 0, downT: 0, downX: 0, downY: 0, moved: 0,
     proj: null, view: null, model: null, w: 1, h: 1, dpr: 1, ptScale: 1, ox: 0, oy: 0,
     // TMS: phase 0 idle, 1 turning the target into view, 2 train + network response (timed in S.t)
-    tms: { phase: 0, t0: 0, last: 0, first: 0, aimYaw: 0 }, tmsHot: 0, tmsGlow: 0, tmsResp: 0, tmsLines: false
+    tms: { phase: 0, t0: 0, last: 0, first: 0, aimYaw: 0 }, tmsHot: 0, tmsGlow: 0, tmsResp: 0, tmsLines: false,
+    coilU: null, coilH: 0, coilV: -1
   };
   focusW[S.focus] = 1;
 
@@ -529,9 +557,9 @@
     return out;
   }
 
-  // The turning brain (pial or inflated, any yaw, with the TMS coil) fills an ellipse around its centre,
-  // measured on screen in units of radPx: ±1.09 across, 0.81 above and 0.87 below. Small safety added.
-  var EX = 1.11, EUP = 0.84, EDN = 0.90;
+  // The turning brain (pial or inflated, any yaw, with the TMS coil and its field at the home target) fills
+  // an ellipse around its centre, measured on screen in units of radPx: ±1.12 across, 0.77 above, 0.83 below.
+  var EX = 1.14, EUP = 0.80, EDN = 0.88;
   function fits(cx, cy, rad, obs, W, H) {
     var ax = EX * rad, ay = (EUP + EDN) / 2 * rad, ey = cy + (EDN - EUP) / 2 * rad, k = ax / ay;
     if (cy - EUP * rad < 72 || cy + EDN * rad > H - 8 || cx + 0.96 * ax > W - 6 || cx - ax < 0) return false;
@@ -652,7 +680,7 @@
   function buildLines() {
     var pairs;
     if (S.tmsLines) {
-      pairs = HUBS[7].map(function (hb) { return [TMS.v, hb]; });
+      pairs = HUBS[respNet()].map(function (hb) { return [TMS.v, hb]; });
     } else if (S.seedV >= 0 && S.seedNet > 0) {
       pairs = HUBS[S.seedNet].map(function (hb) { return [S.seedV, hb]; });
     } else {
@@ -766,7 +794,7 @@
     for (var k = 1; k <= 7; k++) focusW[k] += ((k === S.focus ? 1 : 0) - focusW[k]) * rate;
     for (k = 1; k <= 7; k++) { UW[k - 1] = 0.30 + 0.34 * focusW[k]; UB[k - 1] = 0.80 * focusW[k]; }
     for (k = 1; k <= 7; k++) for (var q = 0; q < ANTI[k].length; q++) UB[ANTI[k][q] - 1] -= 0.40 * focusW[k];
-    UB[6] += 0.08 * S.tmsResp; UW[6] += 0.04 * S.tmsResp;   // DMN responds after the parietal train
+    var rk = respNet() - 1; UB[rk] += 0.08 * S.tmsResp; UW[rk] += 0.04 * S.tmsResp;   // the stimulated network responds
   }
   function setFocus(k, user) {
     if (k === S.focus && !user) return;
@@ -794,7 +822,7 @@
     if (T.phase === 1 || (T.phase === 2 && tau < TMS_TRAIN + TMS_GAP)) {
       if (hud.net && (force || hudShown !== -2)) {
         hudShown = -2;
-        hud.net.textContent = 'TMS · left parietal';
+        hud.net.textContent = 'TMS → ' + NET[respNet()].name;
         if (hud.dot) hud.dot.style.background = '#ffb14a';
         for (var i0 = 0; i0 < hud.chips.length; i0++) hud.chips[i0].classList.remove('on');
       }
@@ -805,9 +833,10 @@
     if (T.phase === 2) {
       if (hud.net && (force || hudShown !== -3)) {
         hudShown = -3;
-        hud.net.textContent = NET[7].name + ' · post-TMS';
-        if (hud.dot) hud.dot.style.background = rgb(7);
-        for (var i1 = 0; i1 < hud.chips.length; i1++) hud.chips[i1].classList.toggle('on', +hud.chips[i1].getAttribute('data-net') === 7);
+        var rn = respNet();
+        hud.net.textContent = NET[rn].name + ' · post-TMS';
+        if (hud.dot) hud.dot.style.background = rgb(rn);
+        for (var i1 = 0; i1 < hud.chips.length; i1++) hud.chips[i1].classList.toggle('on', +hud.chips[i1].getAttribute('data-net') === rn);
       }
       if (hud.meta) hud.meta.textContent = 'illustrative';
       if (hud.vol) hud.vol.textContent = 'TR 0.72 s · vol ' + ('000' + Math.floor(S.t / 0.72)).slice(-4);
@@ -817,7 +846,7 @@
     var k = seeded && S.seedNet ? S.seedNet : S.focus;
     if (hud.net && (force || hudShown !== k * 10 + (seeded ? 1 : 0))) {
       hudShown = k * 10 + (seeded ? 1 : 0);
-      hud.net.textContent = NET[k].name + (seeded ? ' · seed map' : '');
+      hud.net.textContent = NET[k].name;
       if (hud.dot) hud.dot.style.background = rgb(k);
       for (var i = 0; i < hud.chips.length; i++) {
         var c = hud.chips[i]; c.classList.toggle('on', +c.getAttribute('data-net') === k);
@@ -826,7 +855,7 @@
     if (hud.meta) {
       if (seeded) {
         var x = Math.round(P[3 * S.seedV] * R_MM + CEN[0]), y = Math.round(-P[3 * S.seedV + 2] * R_MM + CEN[1]), z = Math.round(P[3 * S.seedV + 1] * R_MM + CEN[2]);
-        hud.meta.textContent = 'seed ' + (S.seedV < NV / 2 ? 'LH' : 'RH') + ' (' + x + ', ' + y + ', ' + z + ') mm';
+        hud.meta.textContent = 'coil · ' + (S.seedV < NV / 2 ? 'LH' : 'RH') + ' (' + x + ', ' + y + ', ' + z + ') mm';
       } else {
         hud.meta.textContent = 'resting state · |z| > 2.3';
       }
@@ -924,25 +953,64 @@
     gl.drawElements(gl.TRIANGLES, NF * 3, gl.UNSIGNED_SHORT, 0);
     disableAttribs(progMesh);
 
-    // TMS coil: drawn after the cortex with depth test, so the brain hides it when it turns away
-    var cf = coilFacing(), calpha = 0.9 * sstep(-0.05, 0.35, cf) * (1 - 0.3 * S.tmsGlow);
+    // TMS coil: translucent housing drawn after the cortex (back faces, then front faces) with depth test,
+    // so the brain hides it when it turns away; field lines flow through the head under the junction
+    var cf = coilFacing(), calpha = sstep(-0.05, 0.35, cf);
     if (calpha > 0.01) {
-      gl.disable(gl.CULL_FACE);
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      var CM = coilMatrix();
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      gl.enable(gl.CULL_FACE); gl.frontFace(gl.CCW);
       gl.useProgram(progCoil.p);
       var cu = progCoil.u, ca = progCoil.a;
       gl.uniformMatrix4fv(cu.uProj, false, S.proj);
       gl.uniformMatrix4fv(cu.uView, false, S.view);
       gl.uniformMatrix4fv(cu.uModel, false, S.model);
-      gl.uniformMatrix4fv(cu.uCoil, false, coilMatrix());
+      gl.uniformMatrix4fv(cu.uCoil, false, CM);
       gl.uniform1f(cu.uGlow, S.tmsGlow);
       gl.uniform1f(cu.uAlpha, calpha);
       gl.bindBuffer(gl.ARRAY_BUFFER, COIL.p); gl.enableVertexAttribArray(ca.aCP); gl.vertexAttribPointer(ca.aCP, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, COIL.n); gl.enableVertexAttribArray(ca.aCN); gl.vertexAttribPointer(ca.aCN, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, COIL.k); gl.enableVertexAttribArray(ca.aCK); gl.vertexAttribPointer(ca.aCK, 1, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, COIL.i);
-      gl.drawElements(gl.TRIANGLES, COIL.count, gl.UNSIGNED_SHORT, 0);
+      gl.cullFace(gl.FRONT); gl.drawElements(gl.TRIANGLES, COIL.count, gl.UNSIGNED_SHORT, 0);
+      gl.cullFace(gl.BACK); gl.drawElements(gl.TRIANGLES, COIL.count, gl.UNSIGNED_SHORT, 0);
       disableAttribs(progCoil);
+      gl.disable(gl.CULL_FACE);
+
+      buildField(CM);
+      var fieldA = calpha * sstep(0.35, 0.75, cf);   // field only while the coil faces the viewer
+      gl.blendFunc(gl.ONE, gl.ONE); gl.disable(gl.DEPTH_TEST);
+      gl.useProgram(progLine.p);
+      var fu = progLine.u;
+      gl.uniformMatrix4fv(fu.uProj, false, S.proj);
+      gl.uniformMatrix4fv(fu.uView, false, S.view);
+      gl.uniformMatrix4fv(fu.uModel, false, S.model);
+      gl.uniform1f(fu.uT, S.t * (1.6 + 2.4 * S.tmsGlow));
+      gl.uniform3f(fu.uCol, 0.55, 0.82, 1.0);
+      gl.uniform1f(fu.uStrength, fieldA * (0.16 + 0.8 * S.tmsGlow));
+      gl.bindBuffer(gl.ARRAY_BUFFER, fieldBuf);
+      gl.enableVertexAttribArray(progLine.a.aP); gl.vertexAttribPointer(progLine.a.aP, 3, gl.FLOAT, false, 20, 0);
+      gl.enableVertexAttribArray(progLine.a.aU); gl.vertexAttribPointer(progLine.a.aU, 1, gl.FLOAT, false, 20, 12);
+      gl.enableVertexAttribArray(progLine.a.aPhase); gl.vertexAttribPointer(progLine.a.aPhase, 1, gl.FLOAT, false, 20, 16);
+      gl.drawArrays(gl.LINES, 0, FIELD_K * FIELD_S * 2);
+      disableAttribs(progLine);
+      // glowing particles flowing along the same loops (every other vertex of the line list)
+      gl.useProgram(progField.p);
+      var pu = progField.u, pa = progField.a;
+      gl.uniformMatrix4fv(pu.uProj, false, S.proj);
+      gl.uniformMatrix4fv(pu.uView, false, S.view);
+      gl.uniformMatrix4fv(pu.uModel, false, S.model);
+      gl.uniform1f(pu.uT, S.t * (0.7 + 1.6 * S.tmsGlow));
+      gl.uniform1f(pu.uSize, 9.0 * S.ptScale);
+      gl.uniform3f(pu.uCol, 0.55, 0.82, 1.0);
+      gl.uniform1f(pu.uStrength, fieldA * (0.22 + 0.9 * S.tmsGlow));
+      gl.bindBuffer(gl.ARRAY_BUFFER, fieldBuf);
+      gl.enableVertexAttribArray(pa.aP); gl.vertexAttribPointer(pa.aP, 3, gl.FLOAT, false, 40, 0);
+      gl.enableVertexAttribArray(pa.aU); gl.vertexAttribPointer(pa.aU, 1, gl.FLOAT, false, 40, 12);
+      gl.enableVertexAttribArray(pa.aPhase); gl.vertexAttribPointer(pa.aPhase, 1, gl.FLOAT, false, 40, 16);
+      gl.drawArrays(gl.POINTS, 0, FIELD_K * FIELD_S);
+      disableAttribs(progField);
+      gl.enable(gl.DEPTH_TEST);
     }
 
     gl.disable(gl.CULL_FACE);
@@ -984,6 +1052,7 @@
 
   function updateMarker() {
     if (!hud.marker) return;
+    hud.marker.style.opacity = 0; return;   // the TMS coil now marks the hovered spot
     if (S.seedV < 0 || S.seedMix < 0.05) { hud.marker.style.opacity = 0; return; }
     var p = project(S.seedV);
     hud.marker.style.transform = 'translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px)';
@@ -996,22 +1065,74 @@
   var tmsBtn = document.getElementById('hud-tms');
   function sstep(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
   function wrapAng(a) { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; }
-  function coilAxis() {
-    var m = S.morph, a = TMS.pial.u, b = TMS.inf.u;
-    var x = a[0] * (1 - m) + b[0] * m, y = a[1] * (1 - m) + b[1] * m, z = a[2] * (1 - m) + b[2] * m, l = Math.sqrt(x * x + y * y + z * z);
-    return [x / l, y / l, z / l];
+  function respNet() { return lab[TMS.v] || 7; }
+  // move the stimulation target (recompute the geodesic distances used by the hotspot and rings)
+  function retarget(v) {
+    TMS.v = v;
+    if (TMS.distFrom === v) return;
+    TMS.geodesic(v); TMS.distFrom = v;
+    for (var i = 0; i < NV; i++) n2geo[2 * i + 1] = TMS.dist[i];
+    gl.bindBuffer(gl.ARRAY_BUFFER, B_.aN2[0]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, n2geo);
   }
-  function coilFacing() { var u = coilAxis(), mm = S.model; return mm ? mm[2] * u[0] + mm[6] * u[1] + mm[10] * u[2] : 0; }
+  function poseMix(v) {
+    var p = TMS.poseFor(v), m = S.morph, a = p.pial, b = p.inf;
+    var x = a.u[0] * (1 - m) + b.u[0] * m, y = a.u[1] * (1 - m) + b.u[1] * m, z = a.u[2] * (1 - m) + b.u[2] * m, l = Math.sqrt(x * x + y * y + z * z);
+    return { u: [x / l, y / l, z / l], h: a.h * (1 - m) + b.h * m + 6 / R_MM };
+  }
+  function facingOf(u) { var mm = S.model; return mm ? mm[2] * u[0] + mm[6] * u[1] + mm[10] * u[2] : 0; }
+  // where the coil should be: on the stimulated spot during TMS, under the pointer while hovering, else home
+  function coilTarget() {
+    if (S.tms.phase) return TMS.v;
+    if (S.seedV >= 0 && S.seedMix > 0.05 && S.coilV >= 0) return S.coilV;
+    return TMS.home;
+  }
+  function updateCoil(dt) {
+    var g = poseMix(coilTarget());
+    if (!S.coilU) { S.coilU = g.u; S.coilH = g.h; return; }
+    var k = Math.min(1, dt * 8), u = S.coilU;
+    var x = u[0] + (g.u[0] - u[0]) * k, y = u[1] + (g.u[1] - u[1]) * k, z = u[2] + (g.u[2] - u[2]) * k, l = Math.sqrt(x * x + y * y + z * z) || 1;
+    S.coilU = [x / l, y / l, z / l]; S.coilH += (g.h - S.coilH) * k;
+  }
+  function coilAxis() { return S.coilU || poseMix(TMS.home).u; }
+  function coilFacing() { return facingOf(coilAxis()); }
   function coilMatrix() {
-    var u = coilAxis(), m = S.morph, h = TMS.pial.h * (1 - m) + TMS.inf.h * m + 6 / R_MM;
+    var u = coilAxis(), h = S.coilU ? S.coilH : poseMix(TMS.home).h;
     // handle points backwards (posterior = +z here) and a little up, in the plane of the coil
     var hx = 0, hy = 0.35, hz = 1, d = hx * u[0] + hy * u[1] + hz * u[2];
     hx -= d * u[0]; hy -= d * u[1]; hz -= d * u[2];
-    var hl = Math.sqrt(hx * hx + hy * hy + hz * hz); hx /= hl; hy /= hl; hz /= hl;
+    var hl = Math.sqrt(hx * hx + hy * hy + hz * hz);
+    if (hl < 0.2) { hx = 1 - u[0] * u[0]; hy = -u[0] * u[1]; hz = -u[0] * u[2]; hl = Math.sqrt(hx * hx + hy * hy + hz * hz); }
+    hx /= hl; hy /= hl; hz /= hl;
     var wx = hy * u[2] - hz * u[1], wy = hz * u[0] - hx * u[2], wz = hx * u[1] - hy * u[0];
     return new Float32Array([wx, wy, wz, 0, hx, hy, hz, 0, u[0], u[1], u[2], 0, u[0] * h, u[1] * h, u[2] * h, 1]);
   }
-  function aimYaw() { var u = coilAxis(); return Math.atan2(-u[0], u[2]) + 0.3; } // target in view, slightly oblique
+  function aimYaw(v) { var u = poseMix(v).u; return Math.atan2(-u[0], u[2]) + 0.3; } // target in view, slightly oblique
+
+  // magnetic field lines: loops that leave one wing, pass through the head under the junction and
+  // return through the other wing (coil frame), drawn with the travelling-pulse line shader
+  var FIELD_K = 7, FIELD_S = 56, fieldBuf = gl.createBuffer(), fieldData = new Float32Array(FIELD_K * FIELD_S * 2 * 5);
+  function buildField(M) {
+    var mm = 1 / R_MM, c = 0.9 * 17 * mm, T = 7 * mm, o = 0;
+    for (var k = 0; k < FIELD_K; k++) {
+      var f = k / (FIELD_K - 1), y = (f - 0.5) * 1.4 * c;
+      var a = c * (0.55 + 0.75 * (1 - Math.abs(2 * f - 1))), b = a * 1.15, ph = k * 0.37;
+      for (var s2 = 0; s2 < FIELD_S; s2++) for (var w = 0; w < 2; w++) {
+        var u = (s2 + w) / FIELD_S, th = Math.PI + u * 6.2832;
+        var lx = a * Math.cos(th), ly = y, lz = 0.5 * T + b * Math.sin(th);
+        fieldData[o++] = M[0] * lx + M[4] * ly + M[8] * lz + M[12];
+        fieldData[o++] = M[1] * lx + M[5] * ly + M[9] * lz + M[13];
+        fieldData[o++] = M[2] * lx + M[6] * ly + M[10] * lz + M[14];
+        fieldData[o++] = u; fieldData[o++] = ph;
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, fieldBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, fieldData, gl.DYNAMIC_DRAW);
+  }
+  function fireAt(v) {           // click / tap: move the coil there and deliver a train
+    if (S.tms.phase === 2) return;
+    S.coilV = v; retarget(v); S.tms.phase = 0;
+    startTrain();
+  }
   function startTrain() {
     S.tms.phase = 2; S.tms.t0 = S.t;
     S.seedTarget = 0; S.seedUntil = 0;
@@ -1033,8 +1154,8 @@
       // automatic trains (never under reduced motion): the first one a few seconds after load, then each
       // time the turning brain brings the target round to the viewing angle (about once a minute)
       if (!reduceMotion && !S.paused && !S.dragging && S.seedMix < 0.05) {
-        if (T.first > 0 && S.t >= T.first) { T.first = 0; T.aimYaw = aimYaw(); T.phase = 1; updateHud(true); }
-        else if (S.t - T.last > TMS_EVERY && Math.abs(wrapAng(S.yaw - aimYaw())) < 0.06) startTrain();
+        if (T.first > 0 && S.t >= T.first) { T.first = 0; retarget(TMS.home); T.aimYaw = aimYaw(TMS.home); T.phase = 1; updateHud(true); }
+        else if (S.t - T.last > TMS_EVERY && Math.abs(wrapAng(S.yaw - aimYaw(TMS.home))) < 0.06) { retarget(TMS.home); startTrain(); }
       }
     } else if (T.phase === 1) {
       if (!S.dragging) {
@@ -1054,7 +1175,7 @@
       if (age > 0 && age < 1.5) { ringR[r] = age * 0.62; ringA[r] = Math.pow(1 - age / 1.5, 1.5); }
     }
     var tr = tau - TMS_TRAIN - TMS_GAP;
-    if (tr > 0 && !S.tmsLines) { S.tmsLines = true; setFocus(7, false); S.hold = TMS_RESP + 1; buildLines(); updateHud(true); }
+    if (tr > 0 && !S.tmsLines) { S.tmsLines = true; setFocus(respNet(), false); S.hold = TMS_RESP + 1; buildLines(); updateHud(true); }
     if (tr > 0) S.tmsResp = sstep(0, 1.2, tr) * (1 - sstep(TMS_RESP - 1.5, TMS_RESP, tr));
     if (tr > TMS_RESP) endTms();
   }
@@ -1080,6 +1201,7 @@
     if (S.seedTarget === 0 && S.seedMix < 0.01 && S.seedV >= 0) { S.seedV = -1; S.seedMix = 0; buildLines(); }
 
     updateTms(dt);
+    updateCoil(dt);
     updateDynamics(dt);
     if (!S.paused) sampleTrace(dt);
     draw();
@@ -1127,7 +1249,11 @@
     lastPick = now;
     var v = pick(e.clientX - r.left, e.clientY - r.top);
     hero.classList.toggle('over-brain', v >= 0);
-    if (v >= 0 && !S.tms.phase) { setSeed(v, false); if (!S.running) { draw(); updateMarker(); } }
+    if (v >= 0 && !S.tms.phase) {
+      setSeed(v, false);
+      if (facingOf(poseMix(v).u) > 0.3) S.coilV = v;   // the coil follows the pointer over the visible cortex
+      if (!S.running) { draw(); updateMarker(); }
+    }
   });
   function endDrag(e) {
     var r = canvas.getBoundingClientRect();
@@ -1135,7 +1261,7 @@
     if (S.dragging) { S.dragging = false; hero.classList.remove('grabbing'); }
     if (click) {
       var v = pick(e.clientX - r.left, e.clientY - r.top);
-      if (v >= 0 && !S.tms.phase) setSeed(v, true);
+      if (v >= 0 && S.tms.phase !== 2) fireAt(v);
     }
   }
   canvas.addEventListener('pointerup', endDrag);
@@ -1168,7 +1294,8 @@
     if (S.tms.phase) return;
     if (S.paused) { S.paused = false; if (typeof setPauseLabel === 'function') setPauseLabel(); }
     S.seedTarget = 0; S.seedUntil = 0;
-    S.tms.aimYaw = aimYaw();
+    retarget(TMS.home);
+    S.tms.aimYaw = aimYaw(TMS.home);
     S.tms.phase = 1;
     updateHud(true);
     start();
@@ -1182,6 +1309,7 @@
   // pre-fill the trace so it is not empty on load
   for (var pre = 0; pre < HIST; pre++) { S.t += 0.12; updateDynamics(0); sampleTrace(0.2); }
   S.tms.last = S.t; S.tms.first = S.t + 3;
+  updateCoil(0);
   updateHud(true);
   draw();
   drawTrace();
