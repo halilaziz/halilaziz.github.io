@@ -393,7 +393,12 @@
   // (right of centre, a little above the middle).
   function placeWide(r) {
     var W = r.width, H = r.height, obs = obstacles(r);
-    var rmax = Math.min(H * 0.40, W * 0.27), px = W * 0.64, py = H * 0.45;
+    var rmax = Math.min(H * 0.46, W * 0.30), px = W * 0.64, py = H * 0.45;
+    var hudEl = hero.querySelector('.hud'), hb = hudEl && hudEl.getBoundingClientRect();
+    if (hb && hb.width) {           // aim for the middle of the free space right above the HUD strip
+      px = (hb.left + hb.right) / 2 - r.left;
+      py = (72 + (hb.top - r.top)) / 2;
+    }
     for (var s = 1; s >= 0.6; s -= 0.02) {
       var rad = rmax * s, best = null, bd = Infinity;
       for (var gx = 0; gx <= 64; gx++) {

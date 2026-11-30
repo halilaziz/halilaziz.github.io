@@ -203,8 +203,38 @@ a:hover { color: var(--accent); text-decoration-color: currentColor; }
   .hero { min-height: max(100svh, 640px); }
   .hero-stack { position: absolute; inset: 0; }
   .hero-content { position: absolute; left: max(var(--gut), 6vw); top: 50%; transform: translateY(-52%); max-width: 600px; }
-  .hud { position: absolute; right: max(var(--gut), 3vw); bottom: 64px; }
-  .hero-caption { position: absolute; left: max(var(--gut), 6vw); bottom: 22px; max-width: min(520px, calc(44vw - 70px)); }
+  /* HUD as a wide, low strip under the brain (narrow desktops: wrapped rows) */
+  .hud {
+    position: absolute; right: max(var(--gut), 3vw); bottom: 26px; width: min(680px, calc(50vw - max(var(--gut), 3vw)));
+    display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; row-gap: 8px; padding: 12px 16px;
+  }
+  .hud-top { order: 1; min-width: 0; }
+  .hud-top .hud-live { margin-left: 10px; }
+  .hud-meta { order: 2; margin: 0; min-height: 0; flex: 1 1 auto; }
+  .hud-row { order: 3; flex: 1 1 auto; justify-content: flex-start; gap: 12px; }
+  .hud-scale i { width: 52px; }
+  .hud-btns { order: 4; margin: 0; flex: 0 0 auto; }
+  .hud-btns button { flex: none; padding: 7px 12px; white-space: nowrap; }
+  #hud-trace { order: 5; flex: 1 1 100%; height: 40px; margin: 0; }
+  .hud .chips { order: 6; margin: 0; flex: 1 1 100%; flex-wrap: nowrap; }
+  .scroll-cue { left: calc(50% - 46px); }
+  .hero-caption { position: absolute; left: max(var(--gut), 6vw); bottom: 22px; max-width: min(520px, calc(44vw - 92px)); }
+}
+/* wide desktop: HUD strip in three columns, all seven networks on one row */
+@media (min-width: 1180px) {
+  .hud {
+    display: grid; grid-template-columns: 272px minmax(60px, 1fr) auto;
+    grid-template-areas: "top trace btns" "meta trace btns" "row trace btns" "chips chips chips";
+    column-gap: 18px; row-gap: 2px;
+  }
+  .hud-top { grid-area: top; }
+  #hud-net { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hud-meta { grid-area: meta; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-row { grid-area: row; }
+  #hud-trace { grid-area: trace; height: 58px; align-self: center; }
+  .hud-btns { grid-area: btns; flex-direction: column; gap: 5px; align-self: center; }
+  .hud-btns button { width: 100%; padding: 6px 12px; white-space: nowrap; }
+  .hud .chips { grid-area: chips; margin-top: 10px; justify-content: space-between; }
 }
 /* phone / tablet hero layout: brain on top, text below */
 @media (max-width: 900px) {
