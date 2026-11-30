@@ -1089,7 +1089,8 @@
   function updateCoil(dt) {
     var g = poseMix(coilTarget());
     if (!S.coilU) { S.coilU = g.u; S.coilH = g.h; return; }
-    var k = Math.min(1, dt * 8), u = S.coilU;
+    var hovering = !S.tms.phase && S.seedV >= 0 && S.coilV >= 0 && S.seedMix > 0.05;
+    var k = Math.min(1, dt * (hovering ? 22 : 8)), u = S.coilU;
     var x = u[0] + (g.u[0] - u[0]) * k, y = u[1] + (g.u[1] - u[1]) * k, z = u[2] + (g.u[2] - u[2]) * k, l = Math.sqrt(x * x + y * y + z * z) || 1;
     S.coilU = [x / l, y / l, z / l]; S.coilH += (g.h - S.coilH) * k;
   }
@@ -1233,7 +1234,7 @@
   canvas.addEventListener('pointerdown', function (e) {
     S.downT = performance.now(); S.downX = e.clientX; S.downY = e.clientY; S.moved = 0;
     if (e.pointerType === 'mouse') {
-      S.dragging = true; S.px = e.clientX; S.py = e.clientY;
+      S.dragging = true; S.px = e.clientX; S.py = e.clientY; hero.classList.remove('coil-cursor');
       try { canvas.setPointerCapture(e.pointerId); } catch (er) {}
       hero.classList.add('grabbing');
     }
@@ -1255,11 +1256,13 @@
     hero.classList.toggle('over-brain', v >= 0);
     // after the train, moving to another spot ends the network response so the coil can follow at once
     if (v >= 0 && S.tms.phase === 2 && S.t - S.tms.t0 > TMS_TRAIN + TMS_GAP && farFromTarget(v)) endTms();
+    var follow = false;
     if (v >= 0 && !S.tms.phase) {
       setSeed(v, false);
-      if (facingOf(poseMix(v).u) > 0.3) S.coilV = v;   // the coil follows the pointer over the visible cortex
+      if (facingOf(poseMix(v).u) > 0.3) { S.coilV = v; follow = true; }   // the coil follows the pointer
       if (!S.running) { draw(); updateMarker(); }
     }
+    hero.classList.toggle('coil-cursor', follow);   // there the coil is the cursor; elsewhere a hand
   });
   function endDrag(e) {
     var r = canvas.getBoundingClientRect();
@@ -1272,7 +1275,7 @@
   }
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', function () { S.dragging = false; hero.classList.remove('grabbing'); });
-  canvas.addEventListener('pointerleave', function () { hero.classList.remove('over-brain'); });
+  canvas.addEventListener('pointerleave', function () { hero.classList.remove('over-brain'); hero.classList.remove('coil-cursor'); });
 
   for (var ci = 0; ci < hud.chips.length; ci++) {
     hud.chips[ci].addEventListener('click', function () {
