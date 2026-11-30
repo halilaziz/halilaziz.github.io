@@ -466,7 +466,7 @@
       st.push(vtx(ox[i], oy[i], T, ty / l, -tx / l, 0, 1)); sb.push(vtx(ox[i], oy[i], 0, ty / l, -tx / l, 0, 1));
     }
     for (i = 0; i < N; i++) { j = (i + 1) % N; ind.push(sb[i], sb[j], st[i], sb[j], st[j], st[i]); }
-    // handle: capped tube leaving the junction, slightly raised
+    // handle: thin capped tube leaving the housing at the junction's edge, slightly raised
     (function tube(A, B, rad, k) {
       var S = 20, base = pos.length / 3;
       var dx = B[0] - A[0], dy = B[1] - A[1], dz = B[2] - A[2], L = Math.sqrt(dx * dx + dy * dy + dz * dz);
@@ -482,7 +482,7 @@
       for (t = 0; t < S; t++) { var o = base + 2 * t; ind.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); }
       var cap = vtx(B[0], B[1], B[2], ax, ay, az, k);
       for (t = 0; t < S; t++) ind.push(cap, base + 2 * t + 1, base + 2 * t + 3);
-    })([0, 0.3 * R, 0.5 * T], [0, 0.3 * R + 30 * mm, 0.5 * T + 7 * mm], 3.2 * mm, 2);
+    })([0, Math.sqrt(R * R - c * c) - 0.5 * mm, 0.5 * T], [0, Math.sqrt(R * R - c * c) + 26 * mm, 0.5 * T + 5 * mm], 1.8 * mm, 2);
     return {
       p: buf(new Float32Array(pos)), n: buf(new Float32Array(nrm)), k: buf(new Float32Array(kind)),
       i: (function () { var bf = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bf); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(ind), gl.STATIC_DRAW); return bf; })(),
@@ -1128,10 +1128,14 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, fieldBuf);
     gl.bufferData(gl.ARRAY_BUFFER, fieldData, gl.DYNAMIC_DRAW);
   }
-  function fireAt(v) {           // click / tap: move the coil there and deliver a train
-    if (S.tms.phase === 2) return;
+  function fireAt(v) {           // click / tap: move the coil there and deliver a train (interrupts a running one)
+    if (S.tms.phase === 2) endTms();
     S.coilV = v; retarget(v); S.tms.phase = 0;
     startTrain();
+  }
+  function farFromTarget(v) {    // more than ~15 mm from the stimulated spot
+    var dx = P[3 * v] - P[3 * TMS.v], dy = P[3 * v + 1] - P[3 * TMS.v + 1], dz = P[3 * v + 2] - P[3 * TMS.v + 2];
+    return dx * dx + dy * dy + dz * dz > Math.pow(15 / R_MM, 2);
   }
   function startTrain() {
     S.tms.phase = 2; S.tms.t0 = S.t;
@@ -1249,6 +1253,8 @@
     lastPick = now;
     var v = pick(e.clientX - r.left, e.clientY - r.top);
     hero.classList.toggle('over-brain', v >= 0);
+    // after the train, moving to another spot ends the network response so the coil can follow at once
+    if (v >= 0 && S.tms.phase === 2 && S.t - S.tms.t0 > TMS_TRAIN + TMS_GAP && farFromTarget(v)) endTms();
     if (v >= 0 && !S.tms.phase) {
       setSeed(v, false);
       if (facingOf(poseMix(v).u) > 0.3) S.coilV = v;   // the coil follows the pointer over the visible cortex
@@ -1261,7 +1267,7 @@
     if (S.dragging) { S.dragging = false; hero.classList.remove('grabbing'); }
     if (click) {
       var v = pick(e.clientX - r.left, e.clientY - r.top);
-      if (v >= 0 && S.tms.phase !== 2) fireAt(v);
+      if (v >= 0) fireAt(v);
     }
   }
   canvas.addEventListener('pointerup', endDrag);
