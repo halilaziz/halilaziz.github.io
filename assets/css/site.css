@@ -149,6 +149,12 @@ a:hover { color: var(--accent); text-decoration-color: currentColor; }
 }
 .socials a:hover { color: #fff; border-color: rgba(255, 177, 74, 0.7); }
 .socials svg { width: 17px; height: 17px; }
+/* phones: keep all nine profile icons on one row */
+@media (max-width: 460px) {
+  .socials { gap: 5px; flex-wrap: nowrap; }
+  .socials a { flex: 1 1 0; min-width: 0; max-width: 38px; width: auto; height: auto; aspect-ratio: 1; }
+  .socials svg { width: 16px; height: 16px; }
+}
 
 /* HUD */
 .hud {

@@ -20,7 +20,8 @@
       { id: 'github',       group: 'academic', label: 'GitHub',         url: 'https://github.com/halilaziz' },
       { id: 'linkedin',     group: 'social',   label: 'LinkedIn',       url: 'https://www.linkedin.com/in/halil-aziz-velioglu-4a1895128/' },
       { id: 'x',            group: 'social',   label: 'X (Twitter)',    url: 'https://x.com/halilazizsbrain' },
-      // Instagram = the Seahorse Brain account (Halil's choice): shown as a hero icon, listed under Seahorse Brain elsewhere
+      { id: 'instagram',    group: 'social',   label: 'Instagram', tip: 'Instagram · personal', url: 'https://www.instagram.com/halilazizvelioglu/' },
+      // Seahorse Brain Instagram (memory science): a second hero icon, listed under Seahorse Brain elsewhere
       { id: 'instagram',    group: 'social',   label: 'Instagram · Seahorse Brain (memory science)', url: 'https://www.instagram.com/seahorse_brain/', seahorse: true }
     ],
     // Seahorse Brain / Beyindeki Denizatı: Halil's science-communication channels (short explainers on memory research)
@@ -64,11 +65,12 @@
   Array.prototype.forEach.call(document.querySelectorAll('[data-profile-icons]'), function (box) {
     var mailA = box.querySelector('[data-email]');
     box.innerHTML = live().map(function (p) {
-      return '<a href="' + p.url + '" target="_blank" rel="noopener me" aria-label="' + p.label + '" title="' + p.label + '">' + ICONS[p.id] + '</a>';
+      var tip = p.tip || p.label;
+      return '<a href="' + p.url + '" target="_blank" rel="noopener me" aria-label="' + tip + '" title="' + tip + '">' + ICONS[p.id] + '</a>';
     }).join('');
     if (mailA) box.appendChild(mailA);
   });
-  // personal social links (LinkedIn, X); the Seahorse Brain Instagram goes on its own "Seahorse Brain" line
+  // personal social links (LinkedIn, X, Instagram); the Seahorse Brain Instagram goes on its own "Seahorse Brain" line
   function personal() { return live('social').filter(function (p) { return !p.seahorse; }); }
   function seaLine(lang) {
     return (SITE.seahorse[lang] || []).filter(function (c) { return c.url; }).map(function (c) { return link(c, c.label); }).join(' · ');
